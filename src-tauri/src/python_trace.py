@@ -3,12 +3,19 @@ import json
 import pathlib
 import sys
 import traceback
+import types
+from collections import deque
 
 SOURCE = pathlib.Path(sys.argv[1]).resolve()
 TRACE = pathlib.Path(sys.argv[2])
 LIMIT = min(max(int(sys.argv[3]), 1), 500)
+BREAKPOINTS = json.loads(sys.argv[4]) if len(sys.argv) > 4 else []
+MAX_NODES_PER_SNAPSHOT = 320
+MAX_CHILDREN = 64
+MAX_DEPTH = 5
 steps = 0
 last_output = 0
+breakpoints = {}
 
 
 class OutputCapture:
@@ -46,29 +53,70 @@ def short_repr(value):
         text = repr(value)
     except Exception as exc:
         text = f"<repr failed: {type(exc).__name__}>"
-    return text[:256] + ("…" if len(text) > 256 else "")
+    return text[:160] + ("…" if len(text) > 160 else "")
 
 
-def variable(name, value, depth=2, seen=None):
+def variable(name, value, depth=MAX_DEPTH, seen=None, budget=None):
     if seen is None:
         seen = set()
+    if budget is None:
+        budget = [MAX_NODES_PER_SNAPSHOT]
+    budget[0] -= 1
     result = {"name": str(name), "type": type(value).__name__, "value": short_repr(value), "variablesReference": 0}
-    if depth == 0 or id(value) in seen:
+    value_type = type(value)
+    is_sequence_container = value_type in (list, tuple, deque)
+    is_collection_container = is_sequence_container or value_type in (dict, set)
+    is_user_object = not isinstance(value, (types.ModuleType, types.FunctionType, type)) and hasattr(value, "__dict__")
+    trackable = is_collection_container or is_user_object
+    identity = id(value)
+    if trackable:
+        result["objectId"] = str(identity)
+    if trackable and identity in seen:
+        result["referenceTo"] = str(identity)
         return result
-    seen = seen | {id(value)}
-    if isinstance(value, (list, tuple)):
-        entries = [(f"[{index}]", item) for index, item in enumerate(value[:64])]
-    elif isinstance(value, dict):
-        entries = [(short_repr(key), item) for key, item in list(value.items())[:64]]
-    elif hasattr(value, "__dict__"):
+    if depth == 0 or budget[0] <= 0:
         try:
-            entries = [(str(key), item) for key, item in list(vars(value).items())[:64]]
+            has_children = bool(len(value)) if is_collection_container else bool(vars(value)) if is_user_object else False
+        except Exception:
+            has_children = False
+        if has_children:
+            result["childrenTruncated"] = True
+        return result
+    if trackable:
+        seen.add(identity)
+    omitted = 0
+    if is_sequence_container:
+        count = min(len(value), MAX_CHILDREN)
+        entries = [(f"[{index}]", value[index]) for index in range(count)]
+        omitted = len(value) - count
+    elif isinstance(value, dict):
+        from itertools import islice
+        entries = [(short_repr(key), item) for key, item in islice(value.items(), MAX_CHILDREN)]
+        omitted = max(0, len(value) - len(entries))
+    elif value_type is set:
+        from itertools import islice
+        entries = [(f"[{index}]", item) for index, item in enumerate(islice(value, MAX_CHILDREN))]
+        omitted = max(0, len(value) - len(entries))
+    elif is_user_object:
+        try:
+            fields = vars(value)
+            entries = list(fields.items())[:MAX_CHILDREN]
+            omitted = max(0, len(fields) - len(entries))
         except Exception:
             entries = []
     else:
         entries = []
     if entries:
-        result["children"] = [variable(key, item, depth - 1, seen) for key, item in entries]
+        children = []
+        for key, item in entries:
+            if budget[0] <= 0:
+                omitted += len(entries) - len(children)
+                break
+            children.append(variable(key, item, depth - 1, seen, budget))
+        result["children"] = children
+    if omitted:
+        result["childrenTruncated"] = True
+        result["childrenOmitted"] = omitted
     return result
 
 
@@ -98,16 +146,43 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
         if steps >= LIMIT:
             raise TraceLimit()
         steps += 1
+        if breakpoints and frame.f_lineno not in breakpoints:
+            return on_trace
+        if frame.f_lineno in breakpoints and breakpoints[frame.f_lineno] is not None:
+            try:
+                if not eval(breakpoints[frame.f_lineno], frame.f_globals, frame.f_locals):
+                    return on_trace
+            except BaseException as exc:
+                raise ValueError(f"Ошибка условия точки останова в строке {frame.f_lineno}: {exc}") from exc
         locals_view = []
-        for name, value in list(frame.f_locals.items())[:128]:
+        budget = [MAX_NODES_PER_SNAPSHOT]
+        seen = set()
+        local_values = list(frame.f_locals.items())
+        variables_truncated = len(local_values) > 128
+        for name, value in local_values[:128]:
             if not name.startswith("__"):
-                locals_view.append(variable(name, value))
-        emit({"status": "stopped", "reason": "line", "frames": frames_for(frame),
-              "variables": locals_view, "output": output.delta()})
+                if budget[0] <= 0:
+                    variables_truncated = True
+                    break
+                locals_view.append(variable(name, value, seen=seen, budget=budget))
+        emit({"status": "stopped", "reason": "breakpoint" if breakpoints else "line", "frames": frames_for(frame),
+              "variables": locals_view, "variablesTruncated": variables_truncated, "output": output.delta()})
         return on_trace
 
     error = None
     try:
+        for breakpoint in BREAKPOINTS:
+            if not breakpoint.get("enabled", True):
+                continue
+            line = int(breakpoint.get("line", 0))
+            if line < 1:
+                continue
+            condition = breakpoint.get("condition", "").strip()
+            try:
+                compiled = compile(condition, f"<breakpoint line {line}>", "eval") if condition else None
+            except SyntaxError as exc:
+                raise ValueError(f"Условие точки останова в строке {line}: {exc.msg}") from exc
+            breakpoints[line] = compiled
         globals_view = {"__name__": "__main__", "__file__": str(SOURCE)}
         code = compile(SOURCE.read_text(encoding="utf-8"), str(SOURCE), "exec")
         sys.settrace(on_trace)

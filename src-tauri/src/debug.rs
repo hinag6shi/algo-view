@@ -32,12 +32,15 @@ impl Drop for Session {
 }
 
 impl SessionManager {
-    pub fn start(&self, source_text: String, line: u64) -> Result<Value, String> {
+    pub fn start(&self, source_text: String, breakpoints: Vec<Value>) -> Result<Value, String> {
         if source_text.len() > 1024 * 1024 {
             return Err("Source file exceeds 1 MiB".into());
         }
-        if line == 0 {
-            return Err("Breakpoint line must be positive".into());
+        if breakpoints
+            .iter()
+            .any(|bp| bp["line"].as_u64().unwrap_or(0) == 0)
+        {
+            return Err("Breakpoint lines must be positive".into());
         }
         let mut current = self.0.lock().map_err(|e| e.to_string())?;
         *current = None;
@@ -78,11 +81,22 @@ impl SessionManager {
             source,
             thread_id: None,
         };
-        std::thread::scope(|scope| {
+        let dap_breakpoints: Vec<Value> = breakpoints
+            .iter()
+            .filter(|bp| bp["enabled"] != false)
+            .map(|bp| {
+                let mut dap = json!({"line":bp["line"]});
+                if let Some(condition) = bp["condition"].as_str().filter(|c| !c.trim().is_empty()) {
+                    dap["condition"] = json!(condition);
+                }
+                dap
+            })
+            .collect();
+        let breakpoint_result = std::thread::scope(|scope| {
             let launch = scope.spawn(|| {
                 session.adapter.client.request(
                     "launch",
-                    json!({"program":binary,"stopOnEntry":false}),
+                    json!({"program":binary,"stopOnEntry":dap_breakpoints.is_empty()}),
                     TIMEOUT,
                 )
             });
@@ -91,16 +105,11 @@ impl SessionManager {
                 .client
                 .request(
                     "setBreakpoints",
-                    json!({"source":{"path":session.source},"breakpoints":[{"line":line}]}),
+                    json!({"source":{"path":session.source},"breakpoints":dap_breakpoints}),
                     TIMEOUT,
                 )
                 .map_err(|e| e.to_string())?;
-            if breakpoints["body"]["breakpoints"]
-                .as_array()
-                .is_none_or(|b| b.is_empty())
-            {
-                return Err("Adapter rejected breakpoint".to_string());
-            }
+            let verification = breakpoints["body"]["breakpoints"].clone();
             session
                 .adapter
                 .client
@@ -110,9 +119,10 @@ impl SessionManager {
                 .join()
                 .map_err(|_| "launch thread failed".to_string())?
                 .map_err(|e| e.to_string())?;
-            Ok::<(), String>(())
+            Ok::<Value, String>(verification)
         })?;
-        let snapshot = snapshot(&mut session)?;
+        let mut snapshot = snapshot(&mut session)?;
+        snapshot["breakpoints"] = breakpoint_result;
         *current = Some(session);
         Ok(snapshot)
     }
@@ -259,7 +269,7 @@ mod tests {
     #[ignore = "requires clang++ and GDB DAP"]
     fn manager_debugs_real_cpp() {
         let manager = SessionManager::default();
-        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), 4).unwrap();
+        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), vec![json!({"line":4,"condition":"value == 42","enabled":true})]).unwrap();
         assert_eq!(state["status"], "stopped");
         assert_eq!(state["frames"][0]["line"], 4);
         assert!(state["variables"]
@@ -276,7 +286,7 @@ mod tests {
     #[ignore = "requires clang++ and GDB DAP"]
     fn captures_array_elements_from_real_runtime() {
         let manager = SessionManager::default();
-        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), 3).unwrap();
+        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), vec![json!({"line":3,"enabled":true})]).unwrap();
         let values = state["variables"]
             .as_array()
             .unwrap()

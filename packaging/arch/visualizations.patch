@@ -1,0 +1,2243 @@
+diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
+index 9cef44c..7f23324 100644
+--- a/.github/workflows/release-build.yml
++++ b/.github/workflows/release-build.yml
+@@ -112 +112 @@ jobs:
+-          files: release-assets/*
++          files: release-assets/**/*
+diff --git a/.gitignore b/.gitignore
+index e3a643f..137a7c6 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -22,0 +23,6 @@
++/packaging/arch/src/
++/packaging/arch/pkg/
++/packaging/arch/algo-view-0.1.0.alpha.2
++/packaging/arch/algo-view-0.1.0-alpha.2
++/packaging/arch/*.pkg.tar.zst
++/packaging/arch/*.pkg.tar.zst.sig
+diff --git a/Cargo.lock b/Cargo.lock
+index 3f1704d..013a5cf 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -22 +22 @@ name = "algo-view"
+-version = "0.1.0-alpha.2"
++version = "0.1.0-alpha.3"
+diff --git a/README.md b/README.md
+index 94d8290..62bb0f9 100644
+--- a/README.md
++++ b/README.md
+@@ -4,0 +5,2 @@ An offline desktop visualizer for real Python execution. It records source lines
++Recorded numeric arrays are shown as bars with changed-cell and likely index-variable hints; numeric matrices, categorical sequences and dictionaries have dedicated views. Common adjacency maps, edge lists, endpoint records and references between Python objects are shown as graphs. Object references can form tree or linked-list layouts, heap-like arrays can be shown by their array indices, and recorded function frames form a call tree. Graph values may highlight matching traversal variables and distances. These are labeled heuristics based on captured values and names; they do not prove algorithm intent. The regular inspector remains available, and truncated snapshots are marked.
++
+@@ -8,0 +11,4 @@ Requires Rust, GTK/WebKit2GTK 4.1, Node.js and Python 3. Run `npm ci` once, then
++## Точки останова
++
++Щёлкните в поле слева от номера строки, чтобы добавить или убрать точку останова. В панели под кнопками запуска можно задать условие, выключить или удалить её; условие оставьте пустым для обычной остановки. Поддерживаются несколько точек останова на разных строках. Python принимает выражения Python (например, `index == 5`), C++ — выражения GDB (например, `i == 5`). C++ останавливается отладчиком на этих строках. Python работает офлайн и записывает снимки только в совпавших точках, после чего их можно просмотреть на шкале истории; процесс не приостанавливается вживую.
++
+@@ -23,0 +30,19 @@ The AppImage and `.deb` files are written under `target/release/bundle/`.
++## Arch Linux
++
++An Arch `PKGBUILD` is provided under `packaging/arch/`. Build and install it with:
++
++```bash
++cd packaging/arch
++makepkg -si
++```
++
++The package uses system GTK/WebKit and Python dependencies. `clang` and `gdb` are optional for C++ execution; Python 3 is required for Python programs.
++
++If the language selector looks pale or unreadable, update to the latest Arch package. To enable C++ mode, install its optional tools:
++
++```bash
++sudo pacman -S clang gdb
++```
++
++Those are substantial system packages, so algo-view does not force-install them for Python users. The current Windows build supports Python only; installing Clang/GDB there does not add C++ support.
++
+diff --git a/package-lock.json b/package-lock.json
+index 9de700b..55007b0 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -3 +3 @@
+-  "version": "0.1.0-alpha.2",
++  "version": "0.1.0-alpha.3",
+@@ -9 +9 @@
+-      "version": "0.1.0-alpha.2",
++      "version": "0.1.0-alpha.3",
+diff --git a/package.json b/package.json
+index c6b9b27..6f5fa41 100644
+--- a/package.json
++++ b/package.json
+@@ -4 +4 @@
+-  "version": "0.1.0-alpha.2",
++  "version": "0.1.0-alpha.3",
+diff --git a/packaging/arch/PKGBUILD b/packaging/arch/PKGBUILD
+new file mode 100644
+index 0000000..3d9f819
+--- /dev/null
++++ b/packaging/arch/PKGBUILD
+@@ -0,0 +1,40 @@
++# Maintainer: algo-view contributors
++pkgname=algo-view
++pkgver=0.1.0.alpha.3
++pkgrel=1
++_upstreamver=0.1.0-alpha.2
++pkgdesc='Offline desktop application for visualizing real Python and C++ execution'
++arch=('x86_64')
++url='https://github.com/hinag6shi/algo-view'
++license=('MIT')
++depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'python')
++makedepends=('base-devel' 'cargo' 'nodejs' 'npm')
++optdepends=('clang: compile C++ programs' 'gdb: debug C++ programs')
++source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/archive/refs/tags/v${_upstreamver}.tar.gz"
++        'algo-view.desktop'
++        'visualizations.patch')
++sha256sums=('5fb6fbf0e72d5457c259ef59397b9be1555642e4af14eb3633f0202970adf583'
++            '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
++            '5c3ac828a2896af974f6ff02b2e320a10f2ad02209bcc5499e10eda24ac42de5')
++
++prepare() {
++  cd "${srcdir}/${pkgname}-${_upstreamver}"
++  patch --forward --strip=1 --input="${srcdir}/visualizations.patch"
++}
++
++build() {
++  cd "${srcdir}/${pkgname}-${_upstreamver}"
++  npm ci
++  npm run build
++  export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }--remap-path-prefix=${srcdir}=."
++  cargo build --release --locked --package algo-view
++}
++
++package() {
++  cd "${srcdir}/${pkgname}-${_upstreamver}"
++  install -Dm755 target/release/algo-view "${pkgdir}/usr/bin/algo-view"
++  install -Dm644 "${srcdir}/algo-view.desktop" \
++    "${pkgdir}/usr/share/applications/algo-view.desktop"
++  install -Dm644 src-tauri/icons/icon.png \
++    "${pkgdir}/usr/share/pixmaps/algo-view.png"
++}
+diff --git a/packaging/arch/algo-view.desktop b/packaging/arch/algo-view.desktop
+new file mode 100644
+index 0000000..8fc3228
+--- /dev/null
++++ b/packaging/arch/algo-view.desktop
+@@ -0,0 +1,8 @@
++[Desktop Entry]
++Name=algo-view
++Comment=Visualize real program execution
++Exec=algo-view
++Icon=algo-view
++Terminal=false
++Type=Application
++Categories=Development;Education;IDE;
+diff --git a/packaging/arch/visualizations.patch b/packaging/arch/visualizations.patch
+new file mode 100644
+index 0000000..a06b4ee
+--- /dev/null
++++ b/packaging/arch/visualizations.patch
+@@ -0,0 +1,1210 @@
++diff --git a/.github/workflows/release-build.yml b/.github/workflows/release-build.yml
++index 9cef44c..7f23324 100644
++--- a/.github/workflows/release-build.yml
+++++ b/.github/workflows/release-build.yml
++@@ -109,4 +109,4 @@ jobs:
++           tag_name: ${{ github.ref_name }}
++           prerelease: ${{ contains(github.ref_name, '-') }}
++           generate_release_notes: true
++-          files: release-assets/*
+++          files: release-assets/**/*
++diff --git a/.gitignore b/.gitignore
++index e3a643f..1c27fda 100644
++--- a/.gitignore
+++++ b/.gitignore
++@@ -20,6 +20,10 @@
++ /target/
++ /build/
++ /release/
+++/packaging/arch/src/
+++/packaging/arch/pkg/
+++/packaging/arch/*.pkg.tar.zst
+++/packaging/arch/*.pkg.tar.zst.sig
++
++ # Temporary files and logs
++ /.tmp/
++diff --git a/Cargo.lock b/Cargo.lock
++index 3f1704d..013a5cf 100644
++--- a/Cargo.lock
+++++ b/Cargo.lock
++@@ -19,7 +19,7 @@ dependencies = [
++
++ [[package]]
++ name = "algo-view"
++-version = "0.1.0-alpha.2"
+++version = "0.1.0-alpha.3"
++ dependencies = [
++  "algo-view-dap",
++  "serde_json",
++diff --git a/README.md b/README.md
++index 94d8290..62bb0f9 100644
++--- a/README.md
+++++ b/README.md
++@@ -2,10 +2,16 @@
++
++ An offline desktop visualizer for real Python execution. It records source lines, variables, structures, calls and program output so you can replay execution on a timeline. C++ support is available on Linux; the Windows build currently supports Python only.
++
+++Recorded numeric arrays are shown as bars with changed-cell and likely index-variable hints; numeric matrices, categorical sequences and dictionaries have dedicated views. Common adjacency maps, edge lists, endpoint records and references between Python objects are shown as graphs. Object references can form tree or linked-list layouts, heap-like arrays can be shown by their array indices, and recorded function frames form a call tree. Graph values may highlight matching traversal variables and distances. These are labeled heuristics based on captured values and names; they do not prove algorithm intent. The regular inspector remains available, and truncated snapshots are marked.
+++
++ ## Run on Linux
++
++ Requires Rust, GTK/WebKit2GTK 4.1, Node.js and Python 3. Run `npm ci` once, then `npm run dev`. The app uses bundled frontend assets and does not start a local web server.
++
+++## Точки останова
+++
+++Щёлкните в поле слева от номера строки, чтобы добавить или убрать точку останова. В панели под кнопками запуска можно задать условие, выключить или удалить её; условие оставьте пустым для обычной остановки. Поддерживаются несколько точек останова на разных строках. Python принимает выражения Python (например, `index == 5`), C++ — выражения GDB (например, `i == 5`). C++ останавливается отладчиком на этих строках. Python работает офлайн и записывает снимки только в совпавших точках, после чего их можно просмотреть на шкале истории; процесс не приостанавливается вживую.
+++
++ ## Download a release
++
++ Download Windows and Linux x64 packages from the [GitHub Releases](https://github.com/hinag6shi/algo-view/releases) page. Linux releases include an AppImage and a Debian package. Windows releases include an NSIS installer. These are alpha builds; expect missing features and report problems through GitHub Issues. The Windows installer embeds WebView2 for offline installation, adding about 127 MB.
++@@ -21,6 +27,25 @@ npm run tauri -- build --bundles deb,appimage
++
++ The AppImage and `.deb` files are written under `target/release/bundle/`.
++
+++## Arch Linux
+++
+++An Arch `PKGBUILD` is provided under `packaging/arch/`. Build and install it with:
+++
+++```bash
+++cd packaging/arch
+++makepkg -si
+++```
+++
+++The package uses system GTK/WebKit and Python dependencies. `clang` and `gdb` are optional for C++ execution; Python 3 is required for Python programs.
+++
+++If the language selector looks pale or unreadable, update to the latest Arch package. To enable C++ mode, install its optional tools:
+++
+++```bash
+++sudo pacman -S clang gdb
+++```
+++
+++Those are substantial system packages, so algo-view does not force-install them for Python users. The current Windows build supports Python only; installing Clang/GDB there does not add C++ support.
+++
++ ## Build the Windows installer
++
++ The Windows x64 NSIS installer is built by `.github/workflows/release-build.yml` on pushes to `main`, and both platform packages are attached to `v*` releases. Download the expiring `algo-view-windows-x64` artifact from a workflow run if you need a branch build.
++diff --git a/package-lock.json b/package-lock.json
++index 9de700b..55007b0 100644
++--- a/package-lock.json
+++++ b/package-lock.json
++@@ -1,12 +1,12 @@
++ {
++   "name": "algo-view",
++-  "version": "0.1.0-alpha.2",
+++  "version": "0.1.0-alpha.3",
++   "lockfileVersion": 3,
++   "requires": true,
++   "packages": {
++     "": {
++       "name": "algo-view",
++-      "version": "0.1.0-alpha.2",
+++      "version": "0.1.0-alpha.3",
++       "dependencies": {
++         "@monaco-editor/react": "^4.7.0",
++         "@tauri-apps/api": "^2.0.0",
++diff --git a/package.json b/package.json
++index c6b9b27..6f5fa41 100644
++--- a/package.json
+++++ b/package.json
++@@ -1,7 +1,7 @@
++ {
++   "name": "algo-view",
++   "private": true,
++-  "version": "0.1.0-alpha.2",
+++  "version": "0.1.0-alpha.3",
++   "type": "module",
++   "scripts": {
++     "dev": "npm run build && cargo run --offline -p algo-view",
++diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
++index f7cf689..32ddfce 100644
++--- a/src-tauri/Cargo.toml
+++++ b/src-tauri/Cargo.toml
++@@ -1,6 +1,6 @@
++ [package]
++ name = "algo-view"
++-version = "0.1.0-alpha.2"
+++version = "0.1.0-alpha.3"
++ edition = "2021"
++
++ [build-dependencies]
++diff --git a/src-tauri/src/debug.rs b/src-tauri/src/debug.rs
++index cee4c2e..3457ca1 100644
++--- a/src-tauri/src/debug.rs
+++++ b/src-tauri/src/debug.rs
++@@ -32,12 +32,15 @@ impl Drop for Session {
++ }
++
++ impl SessionManager {
++-    pub fn start(&self, source_text: String, line: u64) -> Result<Value, String> {
+++    pub fn start(&self, source_text: String, breakpoints: Vec<Value>) -> Result<Value, String> {
++         if source_text.len() > 1024 * 1024 {
++             return Err("Source file exceeds 1 MiB".into());
++         }
++-        if line == 0 {
++-            return Err("Breakpoint line must be positive".into());
+++        if breakpoints
+++            .iter()
+++            .any(|bp| bp["line"].as_u64().unwrap_or(0) == 0)
+++        {
+++            return Err("Breakpoint lines must be positive".into());
++         }
++         let mut current = self.0.lock().map_err(|e| e.to_string())?;
++         *current = None;
++@@ -78,11 +81,22 @@ impl SessionManager {
++             source,
++             thread_id: None,
++         };
++-        std::thread::scope(|scope| {
+++        let dap_breakpoints: Vec<Value> = breakpoints
+++            .iter()
+++            .filter(|bp| bp["enabled"] != false)
+++            .map(|bp| {
+++                let mut dap = json!({"line":bp["line"]});
+++                if let Some(condition) = bp["condition"].as_str().filter(|c| !c.trim().is_empty()) {
+++                    dap["condition"] = json!(condition);
+++                }
+++                dap
+++            })
+++            .collect();
+++        let breakpoint_result = std::thread::scope(|scope| {
++             let launch = scope.spawn(|| {
++                 session.adapter.client.request(
++                     "launch",
++-                    json!({"program":binary,"stopOnEntry":false}),
+++                    json!({"program":binary,"stopOnEntry":dap_breakpoints.is_empty()}),
++                     TIMEOUT,
++                 )
++             });
++@@ -91,16 +105,11 @@ impl SessionManager {
++                 .client
++                 .request(
++                     "setBreakpoints",
++-                    json!({"source":{"path":session.source},"breakpoints":[{"line":line}]}),
+++                    json!({"source":{"path":session.source},"breakpoints":dap_breakpoints}),
++                     TIMEOUT,
++                 )
++                 .map_err(|e| e.to_string())?;
++-            if breakpoints["body"]["breakpoints"]
++-                .as_array()
++-                .is_none_or(|b| b.is_empty())
++-            {
++-                return Err("Adapter rejected breakpoint".to_string());
++-            }
+++            let verification = breakpoints["body"]["breakpoints"].clone();
++             session
++                 .adapter
++                 .client
++@@ -110,9 +119,10 @@ impl SessionManager {
++                 .join()
++                 .map_err(|_| "launch thread failed".to_string())?
++                 .map_err(|e| e.to_string())?;
++-            Ok::<(), String>(())
+++            Ok::<Value, String>(verification)
++         })?;
++-        let snapshot = snapshot(&mut session)?;
+++        let mut snapshot = snapshot(&mut session)?;
+++        snapshot["breakpoints"] = breakpoint_result;
++         *current = Some(session);
++         Ok(snapshot)
++     }
++@@ -259,7 +269,7 @@ mod tests {
++     #[ignore = "requires clang++ and GDB DAP"]
++     fn manager_debugs_real_cpp() {
++         let manager = SessionManager::default();
++-        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), 4).unwrap();
+++        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), vec![json!({"line":4,"condition":"value == 42","enabled":true})]).unwrap();
++         assert_eq!(state["status"], "stopped");
++         assert_eq!(state["frames"][0]["line"], 4);
++         assert!(state["variables"]
++@@ -276,7 +286,7 @@ mod tests {
++     #[ignore = "requires clang++ and GDB DAP"]
++     fn captures_array_elements_from_real_runtime() {
++         let manager = SessionManager::default();
++-        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), 3).unwrap();
+++        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), vec![json!({"line":3,"enabled":true})]).unwrap();
++         let values = state["variables"]
++             .as_array()
++             .unwrap()
++diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
++index 739f227..1394293 100644
++--- a/src-tauri/src/main.rs
+++++ b/src-tauri/src/main.rs
++@@ -5,6 +5,14 @@ use debug::SessionManager;
++ use serde_json::Value;
++ use tauri::State;
++
+++#[cfg(not(windows))]
+++fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
+++    let paths = std::env::var_os("PATH")?;
+++    std::env::split_paths(&paths)
+++        .map(|directory| directory.join(name))
+++        .find(|candidate| candidate.is_file())
+++}
+++
++ #[tauri::command]
++ fn adapter_status(language: String) -> Result<String, String> {
++     if language == "python" {
++@@ -14,37 +22,59 @@ fn adapter_status(language: String) -> Result<String, String> {
++     return Err("В Windows-сборке пока доступен только Python.".into());
++     #[cfg(not(windows))]
++     {
++-        let path = std::path::Path::new("/usr/bin/gdb");
++-        if path.is_file() {
++-            Ok(format!("Доступен локальный runtime: {}", path.display()))
++-        } else {
++-            Err(format!("Локальный runtime не найден: {}", path.display()))
+++        let compiler = find_on_path("clang++");
+++        let debugger = std::path::Path::new("/usr/bin/gdb");
+++        match (compiler, debugger.is_file()) {
+++            (Some(compiler), true) => Ok(format!(
+++                "C++ доступен · clang++: {} · GDB DAP: {}",
+++                compiler.display(),
+++                debugger.display()
+++            )),
+++            (compiler, gdb_found) => {
+++                let mut missing = Vec::new();
+++                if compiler.is_none() {
+++                    missing.push("clang++");
+++                }
+++                if !gdb_found {
+++                    missing.push("/usr/bin/gdb");
+++                }
+++                Err(format!(
+++                    "C++ недоступен: не найден {}. Установите инструменты сборки и отладки C++.",
+++                    missing.join(" и ")
+++                ))
+++            }
++         }
++     }
++ }
++
++ #[tauri::command]
++-async fn trace_python(source: String, max_steps: u32) -> Result<Value, String> {
++-    tauri::async_runtime::spawn_blocking(move || python_trace::capture(source, max_steps))
++-        .await
++-        .map_err(|e| e.to_string())?
+++async fn trace_python(
+++    source: String,
+++    max_steps: u32,
+++    breakpoints: Vec<Value>,
+++) -> Result<Value, String> {
+++    tauri::async_runtime::spawn_blocking(move || {
+++        python_trace::capture(source, max_steps, breakpoints)
+++    })
+++    .await
+++    .map_err(|e| e.to_string())?
++ }
++
++ #[tauri::command]
++ async fn start_debug(
++     state: State<'_, SessionManager>,
++     source: String,
++-    line: u64,
+++    breakpoints: Vec<Value>,
++ ) -> Result<Value, String> {
++     #[cfg(windows)]
++     {
++-        let _ = (state, source, line);
+++        let _ = (state, source, breakpoints);
++         return Err("В Windows-сборке пока доступен только Python.".into());
++     }
++     #[cfg(not(windows))]
++     {
++         let manager = state.inner().clone();
++-        tauri::async_runtime::spawn_blocking(move || manager.start(source, line))
+++        tauri::async_runtime::spawn_blocking(move || manager.start(source, breakpoints))
++             .await
++             .map_err(|e| e.to_string())?
++     }
++diff --git a/src-tauri/src/python_trace.py b/src-tauri/src/python_trace.py
++index 469bd39..fccb5df 100644
++--- a/src-tauri/src/python_trace.py
+++++ b/src-tauri/src/python_trace.py
++@@ -3,12 +3,19 @@ import json
++ import pathlib
++ import sys
++ import traceback
+++import types
+++from collections import deque
++
++ SOURCE = pathlib.Path(sys.argv[1]).resolve()
++ TRACE = pathlib.Path(sys.argv[2])
++ LIMIT = min(max(int(sys.argv[3]), 1), 500)
+++BREAKPOINTS = json.loads(sys.argv[4]) if len(sys.argv) > 4 else []
+++MAX_NODES_PER_SNAPSHOT = 320
+++MAX_CHILDREN = 64
+++MAX_DEPTH = 5
++ steps = 0
++ last_output = 0
+++breakpoints = {}
++
++
++ class OutputCapture:
++@@ -46,29 +53,70 @@ def short_repr(value):
++         text = repr(value)
++     except Exception as exc:
++         text = f"<repr failed: {type(exc).__name__}>"
++-    return text[:256] + ("…" if len(text) > 256 else "")
+++    return text[:160] + ("…" if len(text) > 160 else "")
++
++
++-def variable(name, value, depth=2, seen=None):
+++def variable(name, value, depth=MAX_DEPTH, seen=None, budget=None):
++     if seen is None:
++         seen = set()
+++    if budget is None:
+++        budget = [MAX_NODES_PER_SNAPSHOT]
+++    budget[0] -= 1
++     result = {"name": str(name), "type": type(value).__name__, "value": short_repr(value), "variablesReference": 0}
++-    if depth == 0 or id(value) in seen:
+++    value_type = type(value)
+++    is_sequence_container = value_type in (list, tuple, deque)
+++    is_collection_container = is_sequence_container or value_type in (dict, set)
+++    is_user_object = not isinstance(value, (types.ModuleType, types.FunctionType, type)) and hasattr(value, "__dict__")
+++    trackable = is_collection_container or is_user_object
+++    identity = id(value)
+++    if trackable:
+++        result["objectId"] = str(identity)
+++    if trackable and identity in seen:
+++        result["referenceTo"] = str(identity)
++         return result
++-    seen = seen | {id(value)}
++-    if isinstance(value, (list, tuple)):
++-        entries = [(f"[{index}]", item) for index, item in enumerate(value[:64])]
+++    if depth == 0 or budget[0] <= 0:
+++        try:
+++            has_children = bool(len(value)) if is_collection_container else bool(vars(value)) if is_user_object else False
+++        except Exception:
+++            has_children = False
+++        if has_children:
+++            result["childrenTruncated"] = True
+++        return result
+++    if trackable:
+++        seen.add(identity)
+++    omitted = 0
+++    if is_sequence_container:
+++        count = min(len(value), MAX_CHILDREN)
+++        entries = [(f"[{index}]", value[index]) for index in range(count)]
+++        omitted = len(value) - count
++     elif isinstance(value, dict):
++-        entries = [(short_repr(key), item) for key, item in list(value.items())[:64]]
++-    elif hasattr(value, "__dict__"):
+++        from itertools import islice
+++        entries = [(short_repr(key), item) for key, item in islice(value.items(), MAX_CHILDREN)]
+++        omitted = max(0, len(value) - len(entries))
+++    elif value_type is set:
+++        from itertools import islice
+++        entries = [(f"[{index}]", item) for index, item in enumerate(islice(value, MAX_CHILDREN))]
+++        omitted = max(0, len(value) - len(entries))
+++    elif is_user_object:
++         try:
++-            entries = [(str(key), item) for key, item in list(vars(value).items())[:64]]
+++            fields = vars(value)
+++            entries = list(fields.items())[:MAX_CHILDREN]
+++            omitted = max(0, len(fields) - len(entries))
++         except Exception:
++             entries = []
++     else:
++         entries = []
++     if entries:
++-        result["children"] = [variable(key, item, depth - 1, seen) for key, item in entries]
+++        children = []
+++        for key, item in entries:
+++            if budget[0] <= 0:
+++                omitted += len(entries) - len(children)
+++                break
+++            children.append(variable(key, item, depth - 1, seen, budget))
+++        result["children"] = children
+++    if omitted:
+++        result["childrenTruncated"] = True
+++        result["childrenOmitted"] = omitted
++     return result
++
++
++@@ -98,16 +146,43 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
++         if steps >= LIMIT:
++             raise TraceLimit()
++         steps += 1
+++        if breakpoints and frame.f_lineno not in breakpoints:
+++            return on_trace
+++        if frame.f_lineno in breakpoints and breakpoints[frame.f_lineno] is not None:
+++            try:
+++                if not eval(breakpoints[frame.f_lineno], frame.f_globals, frame.f_locals):
+++                    return on_trace
+++            except BaseException as exc:
+++                raise ValueError(f"Ошибка условия точки останова в строке {frame.f_lineno}: {exc}") from exc
++         locals_view = []
++-        for name, value in list(frame.f_locals.items())[:128]:
+++        budget = [MAX_NODES_PER_SNAPSHOT]
+++        seen = set()
+++        local_values = list(frame.f_locals.items())
+++        variables_truncated = len(local_values) > 128
+++        for name, value in local_values[:128]:
++             if not name.startswith("__"):
++-                locals_view.append(variable(name, value))
++-        emit({"status": "stopped", "reason": "line", "frames": frames_for(frame),
++-              "variables": locals_view, "output": output.delta()})
+++                if budget[0] <= 0:
+++                    variables_truncated = True
+++                    break
+++                locals_view.append(variable(name, value, seen=seen, budget=budget))
+++        emit({"status": "stopped", "reason": "breakpoint" if breakpoints else "line", "frames": frames_for(frame),
+++              "variables": locals_view, "variablesTruncated": variables_truncated, "output": output.delta()})
++         return on_trace
++
++     error = None
++     try:
+++        for breakpoint in BREAKPOINTS:
+++            if not breakpoint.get("enabled", True):
+++                continue
+++            line = int(breakpoint.get("line", 0))
+++            if line < 1:
+++                continue
+++            condition = breakpoint.get("condition", "").strip()
+++            try:
+++                compiled = compile(condition, f"<breakpoint line {line}>", "eval") if condition else None
+++            except SyntaxError as exc:
+++                raise ValueError(f"Условие точки останова в строке {line}: {exc.msg}") from exc
+++            breakpoints[line] = compiled
++         globals_view = {"__name__": "__main__", "__file__": str(SOURCE)}
++         code = compile(SOURCE.read_text(encoding="utf-8"), str(SOURCE), "exec")
++         sys.settrace(on_trace)
++diff --git a/src-tauri/src/python_trace.rs b/src-tauri/src/python_trace.rs
++index 10dff41..43a2e1c 100644
++--- a/src-tauri/src/python_trace.rs
+++++ b/src-tauri/src/python_trace.rs
++@@ -51,7 +51,11 @@ impl Drop for WorkDir {
++     }
++ }
++
++-pub fn capture(source: String, requested_steps: u32) -> Result<Value, String> {
+++pub fn capture(
+++    source: String,
+++    requested_steps: u32,
+++    breakpoints: Vec<Value>,
+++) -> Result<Value, String> {
++     if source.len() > 1024 * 1024 {
++         return Err("Source file exceeds 1 MiB".into());
++     }
++@@ -77,6 +81,7 @@ pub fn capture(source: String, requested_steps: u32) -> Result<Value, String> {
++         .arg(&source_path)
++         .arg(&trace_path)
++         .arg(steps.to_string())
+++        .arg(serde_json::to_string(&breakpoints).map_err(|e| e.to_string())?)
++         .current_dir(&dir)
++         .stdin(Stdio::null())
++         .stdout(Stdio::null())
++@@ -124,6 +129,7 @@ mod tests {
++         let result = capture(
++             "values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n".into(),
++             100,
+++            vec![],
++         )
++         .unwrap();
++         let snapshots = result["snapshots"].as_array().unwrap();
++@@ -145,7 +151,7 @@ mod tests {
++
++     #[test]
++     fn bounds_infinite_loop_by_step_count() {
++-        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10).unwrap();
+++        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10, vec![]).unwrap();
++         let snapshots = result["snapshots"].as_array().unwrap();
++         assert_eq!(
++             snapshots
++@@ -165,6 +171,7 @@ mod tests {
++         let result = capture(
++             "def double(value):\n    result = value * 2\n    return result\n\nanswer = double(7)\nprint(answer)\nraise ValueError('boom')\n".into(),
++             100,
+++            vec![],
++         )
++         .unwrap();
++         let snapshots = result["snapshots"].as_array().unwrap();
++diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
++index 62b5d4a..bd1a24f 100644
++--- a/src-tauri/tauri.conf.json
+++++ b/src-tauri/tauri.conf.json
++@@ -1,7 +1,7 @@
++ {
++   "$schema": "https://schema.tauri.app/config/2",
++   "productName": "algo-view",
++-  "version": "0.1.0-alpha.2",
+++  "version": "0.1.0-alpha.3",
++   "identifier": "dev.algoview.app",
++   "build": {
++     "beforeDevCommand": "npm run build",
++diff --git a/src/App.tsx b/src/App.tsx
++index 633f9a5..785aad3 100644
++--- a/src/App.tsx
+++++ b/src/App.tsx
++@@ -4,7 +4,7 @@ import * as monaco from 'monaco-editor';
++ import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
++ import { invoke } from '@tauri-apps/api/core';
++ import { create } from 'zustand';
++-import { appendSnapshot, changedNames, isSequence, type Snapshot, type Variable } from './trace';
+++import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
++ import './style.css';
++
++ (self as Window & { MonacoEnvironment?: { getWorker: () => Worker } }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
++@@ -12,20 +12,41 @@ loader.config({ monaco });
++ const windowsBuild = navigator.userAgent.includes('Windows');
++
++ type State = {
++-  source: string; language: 'python' | 'cpp'; sources: Record<'python' | 'cpp', string>; line: number; adapter: string; current: Snapshot | null; history: Snapshot[];
+++  source: string; language: 'python' | 'cpp'; sources: Record<'python' | 'cpp', string>; breakpoints: Record<'python' | 'cpp', Breakpoint[]>; adapter: string; current: Snapshot | null; history: Snapshot[];
++   cursor: number; output: string; error: string; busy: boolean;
++-  setSource: (source: string) => void; setLanguage: (language: 'python' | 'cpp') => void; setLine: (line: number) => void; setAdapter: (adapter: string) => void;
+++  setSource: (source: string) => void; setLanguage: (language: 'python' | 'cpp') => void; toggleBreakpoint: (line: number) => void; updateBreakpoint: (line: number, patch: Partial<Breakpoint>) => void; removeBreakpoint: (line: number) => void; verifyBreakpoints: (verified: Snapshot['breakpoints']) => void; setAdapter: (adapter: string) => void;
++   beginRun: () => void; setResult: (snapshot: Snapshot) => void; setTrace: (snapshots: Snapshot[]) => void; setCursor: (cursor: number) => void;
++   setError: (error: string) => void; setBusy: (busy: boolean) => void;
++ };
+++type Breakpoint = { line: number; condition: string; enabled: boolean; verified?: boolean; verificationMessage?: string };
+++function remapBreakpointsForEdit(previous: string, next: string, breakpoints: Breakpoint[]): Breakpoint[] {
+++  const before = previous.split('\n');
+++  const after = next.split('\n');
+++  if (before.length === after.length) return breakpoints;
+++  let prefix = 0;
+++  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
+++  let suffix = 0;
+++  while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
+++  const oldChangedEnd = before.length - suffix;
+++  const delta = after.length - before.length;
+++  return breakpoints.flatMap((breakpoint) => {
+++    if (breakpoint.line <= prefix) return [breakpoint];
+++    if (breakpoint.line > oldChangedEnd) return [{ ...breakpoint, line: breakpoint.line + delta }];
+++    return [];
+++  }).sort((a, b) => a.line - b.line);
+++}
++ const useApp = create<State>((set) => ({
++   source: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n',
++   language: 'python',
++   sources: { python: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n', cpp: '#include <iostream>\n\nint main() {\n    int values[3] = {3, 5, 8};\n    int sum = values[0] + values[1] + values[2];\n    std::cout << sum << std::endl;\n    return 0;\n}\n' },
++-  line: 5, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
++-  setSource: (source) => set((state) => ({ source, sources: { ...state.sources, [state.language]: source } })),
++-  setLanguage: (language) => set((state) => ({ language, source: state.sources[language], current: null, history: [], cursor: 0, output: '', error: '', line: language === 'cpp' ? 5 : 1, adapter: 'Проверка среды…' })),
++-  setLine: (line) => set({ line }), setAdapter: (adapter) => set({ adapter }),
+++  breakpoints: { python: [], cpp: [] }, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
+++  setSource: (source) => set((state) => ({ source, sources: { ...state.sources, [state.language]: source }, breakpoints: { ...state.breakpoints, [state.language]: remapBreakpointsForEdit(state.source, source, state.breakpoints[state.language]) } })),
+++  setLanguage: (language) => set((state) => ({ language, source: state.sources[language], current: null, history: [], cursor: 0, output: '', error: '', adapter: 'Проверка среды…' })),
+++  toggleBreakpoint: (line) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].some((bp) => bp.line === line) ? state.breakpoints[state.language].filter((bp) => bp.line !== line) : [...state.breakpoints[state.language], { line, condition: '', enabled: true }].sort((a, b) => a.line - b.line) } })),
+++  updateBreakpoint: (line, patch) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].map((bp) => bp.line === line ? { ...bp, ...patch, verified: undefined, verificationMessage: undefined } : bp) } })),
+++  removeBreakpoint: (line) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].filter((bp) => bp.line !== line) } })),
+++  verifyBreakpoints: (verified) => set((state) => ({ breakpoints: { ...state.breakpoints, cpp: state.breakpoints.cpp.map((bp) => { const result = verified?.find((item) => item.line === bp.line); return result ? { ...bp, verified: result.verified, verificationMessage: result.message } : { ...bp, verified: undefined, verificationMessage: undefined }; }) } })),
+++  setAdapter: (adapter) => set({ adapter }),
++   beginRun: () => set({ current: null, history: [], cursor: 0, output: '', error: '' }),
++   setResult: (snapshot) => set((state) => {
++     const history = appendSnapshot(state.history, snapshot);
++@@ -41,19 +62,205 @@ function VariableView({ variable, changed, depth = 0 }: { variable: Variable; ch
++   const sequence = isSequence(variable);
++   return <article className={`variable-card ${changed ? 'changed' : ''}`}>
++     <div className="variable-head"><strong>{variable.name}</strong><span>{variable.type ?? ''}</span><code>{children.length ? `${children.length} элементов` : variable.value}</code></div>
++-    {sequence && <div className="sequence">{children.map((child) => {
++-      const numeric = Number(child.value);
++-      const numericValues = children.map((item) => Number(item.value)).filter(Number.isFinite);
++-      const max = Math.max(1, ...numericValues.map(Math.abs));
++-      return <div className="sequence-item" key={child.name}>
++-        <div className="bar-track"><div className={`bar ${numeric < 0 ? 'negative' : ''}`} style={{ height: Number.isFinite(numeric) ? `${Math.max(14, Math.round(Math.abs(numeric) / max * 74))}%` : '16%' }}/></div>
++-        <code>{child.value}</code><small>{child.name}</small>
++-      </div>;
++-    })}</div>}
++-    {!sequence && children.length > 0 && depth < 3 && <div className="children">{children.map((child) => <VariableView key={child.name} variable={child} changed={false} depth={depth + 1}/>)}</div>}
+++    {sequence && <div className="sequence-summary">{children.slice(0, 12).map((child) => <code key={child.name}>{child.value}</code>)}{children.length > 12 && <small>+{children.length - 12}</small>}</div>}
+++    {!sequence && children.length > 0 && depth < 5 && <div className="children">{children.map((child) => <VariableView key={child.name} variable={child} changed={false} depth={depth + 1}/>)}</div>}
+++    {variable.referenceTo && <div className="truncation-note">Повторная ссылка на тот же объект в этом снимке.</div>}
+++    {variable.childrenTruncated && <div className="truncation-note">Снимок ограничен{variable.childrenOmitted ? `: ещё ${variable.childrenOmitted} элементов` : ''}.</div>}
+++    {!sequence && children.length > 0 && depth >= 5 && <div className="truncation-note">Вложенное содержимое свёрнуто.</div>}
+++  </article>;
+++}
+++
+++function ArrayVisualization({ variable, values, changed, positions = [] }: { variable: Variable; values: number[]; changed: Set<number>; positions?: Array<{ name: string; index: number }> }) {
+++  const max = Math.max(1, ...values.map(Math.abs));
+++  const signed = values.some((value) => value < 0);
+++  return <article className="viz-card array-viz">
+++    <div className="viz-title"><div><strong>{variable.name}</strong><span>Числовая последовательность</span></div><small>{values.length} знач.</small></div>
+++    <div className="viz-bars" role="img" aria-label={`Столбчатая диаграмма ${variable.name}`}>
+++      {values.map((value, index) => <div className={`viz-bar-item ${changed.has(index) ? 'touched' : ''}`} key={index}>
+++        <div className={`viz-bar-track ${signed ? 'signed' : ''}`}><div className={`viz-bar ${value < 0 ? 'negative' : ''}`} style={{ height: value === 0 ? '0%' : `${Math.max(1, Math.abs(value) / max * (signed ? 48 : 100))}%` }}/></div>
+++        <code>{Number.isInteger(value) ? value : value.toPrecision(3)}</code><small>{index}{positions.filter((position) => position.index === index).map((position) => <em key={position.name}>{position.name}</em>)}</small>
+++      </div>)}
+++    </div>
+++    <div className="viz-caption">{variable.childrenTruncated ? `Снимок содержит только часть массива${variable.childrenOmitted ? `; скрыто элементов: ${variable.childrenOmitted}` : ''}. ` : ''}{positions.length > 0 ? `Возможные индексы по именам переменных: ${positions.map((position) => `${position.name}=${position.index}`).join(', ')}. ` : ''}{changed.size > 0 ? `Изменились позиции: ${[...changed].map((index) => index + 1).join(', ')}` : 'Выберите соседний шаг на шкале, чтобы сравнить изменения.'}</div>
++   </article>;
++ }
++
+++function GraphVisualization({ graph, index, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>() }: { graph: InferredGraph; index: number; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string> }) {
+++  const visibleNodes = graph.nodes.slice(0, 64);
+++  const visibleEdges = graph.edges.filter((edge) => visibleNodes.includes(edge.from) && visibleNodes.includes(edge.to)).slice(0, 100);
+++  const grid = visibleNodes.length > 16 && !graph.layout;
+++  const columns = Math.ceil(Math.sqrt(visibleNodes.length));
+++  let width = grid ? Math.max(460, columns * 76) : 460;
+++  let height = grid ? Math.max(300, Math.ceil(visibleNodes.length / columns) * 76) : 300;
+++  const centerX = width / 2;
+++  const centerY = height / 2;
+++  const radius = Math.max(62, Math.min(100, 34 + visibleNodes.length * 4));
+++  const positions = new Map<string, { x: number; y: number }>(visibleNodes.map((node, i): [string, { x: number; y: number }] => {
+++    if (grid) return [node, { x: (i % columns) * 76 + 38, y: Math.floor(i / columns) * 76 + 38 }];
+++    const angle = -Math.PI / 2 + i * Math.PI * 2 / visibleNodes.length;
+++    return [node, { x: centerX + radius * Math.cos(angle), y: centerY + radius * Math.sin(angle) }];
+++  }));
+++  if (graph.layout === 'list') {
+++    width = Math.max(460, visibleNodes.length * 96 + 50);
+++    const incoming = new Set(visibleEdges.map((edge) => edge.to));
+++    const start = visibleNodes.find((node) => !incoming.has(node)) ?? visibleNodes[0];
+++    const ordered = [start];
+++    while (ordered.length < visibleNodes.length) {
+++      const next = visibleEdges.find((edge) => edge.from === ordered.at(-1) && !ordered.includes(edge.to))?.to;
+++      if (!next) break;
+++      ordered.push(next);
+++    }
+++    ordered.forEach((node, i) => positions.set(node, { x: 45 + i * 96, y: 145 }));
+++  } else if (graph.layout === 'tree') {
+++    const incoming = new Set(visibleEdges.map((edge) => edge.to));
+++    const root = visibleNodes.find((node) => !incoming.has(node)) ?? visibleNodes[0];
+++    const levels = new Map<string, number>([[root, 0]]);
+++    const queue = [root];
+++    for (const node of queue) for (const edge of visibleEdges.filter((item) => item.from === node)) {
+++      if (!levels.has(edge.to)) { levels.set(edge.to, (levels.get(node) ?? 0) + 1); queue.push(edge.to); }
+++    }
+++    const maxDepth = Math.max(0, ...levels.values());
+++    height = Math.max(300, (maxDepth + 1) * 92 + 35);
+++    for (let depth = 0; depth <= maxDepth; depth++) {
+++      const row = visibleNodes.filter((node) => levels.get(node) === depth);
+++      row.forEach((node, i) => positions.set(node, { x: (i + 1) * width / (row.length + 1), y: 42 + depth * 92 }));
+++    }
+++  }
+++  const markerId = `arrow-${index}`;
+++  const sourceLabel = graph.source === 'object-references' ? (graph.layout === 'tree' ? 'дерево ссылок объектов' : graph.layout === 'list' ? 'связанный список объектов' : 'ссылки между объектами') : graph.source === 'adjacency' ? 'список смежности' : graph.source === 'matrix' ? 'матрица смежности' : graph.source === 'records' ? 'связи из полей объектов' : 'список рёбер';
+++  return <article className="viz-card graph-viz">
+++    <div className="viz-title"><div><strong>{graph.name}</strong><span>Граф · {sourceLabel}</span></div><small>{visibleNodes.length}{visibleNodes.length < graph.nodes.length ? `/${graph.nodes.length}` : ''} вершин · {visibleEdges.length}{visibleEdges.length < graph.edges.length ? `/${graph.edges.length}` : ''} рёбер</small></div>
+++    <div className="graph-scroll"><svg className="graph-canvas" style={{ minWidth: width }} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Граф ${graph.name}`}>
+++      <defs><marker id={markerId} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#78badf"/></marker></defs>
+++      {visibleEdges.map((edge, edgeIndex) => {
+++        const from = positions.get(edge.from)!;
+++        const to = positions.get(edge.to)!;
+++        const distance = Math.hypot(to.x - from.x, to.y - from.y) || 1;
+++        const padding = graph.directed ? 22 : 19;
+++        const startX = from.x + (to.x - from.x) / distance * padding;
+++        const startY = from.y + (to.y - from.y) / distance * padding;
+++        const endX = to.x - (to.x - from.x) / distance * padding;
+++        const endY = to.y - (to.y - from.y) / distance * padding;
+++        const middleX = (from.x + to.x) / 2;
+++        const middleY = (from.y + to.y) / 2;
+++        const isChanged = changedEdges.has(JSON.stringify([edge.from, edge.to, edge.weight ?? '']));
+++        return <g key={`${edge.from}-${edge.to}-${edgeIndex}`}>
+++          {edge.from === edge.to
+++            ? <path className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${from.x - 8} ${from.y - 17} C ${from.x - 42} ${from.y - 60}, ${from.x + 42} ${from.y - 60}, ${from.x + 8} ${from.y - 17}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
+++            : <line className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>}
+++          {edge.weight !== undefined && <text className="graph-weight" x={middleX} y={middleY - 5}>{edge.weight}</text>}
+++        </g>;
+++      })}
+++      {visibleNodes.map((node) => {
+++        const point = positions.get(node)!;
+++        return <g key={node} className={`graph-node ${matchingNodes.has(node) ? 'graph-node-matched' : ''}`}>
+++          <circle cx={point.x} cy={point.y} r="19"/>
+++          <text x={point.x} y={point.y + 4}>{node.length > 13 ? `${node.slice(0, 12)}…` : node}</text>
+++          {nodeDetails.has(node) && <text className="graph-node-detail" x={point.x} y={point.y + 33}>{nodeDetails.get(node)}</text>}
+++        </g>;
+++      })}
+++    </svg></div>
+++    <div className="viz-caption">{graph.truncated || visibleNodes.length < graph.nodes.length || visibleEdges.length < graph.edges.length ? 'Показана ограниченная часть графа из-за лимита снимка или масштаба. ' : ''}{changedEdges.size > 0 ? 'Новые рёбра на этом шаге выделены. ' : ''}{matchedBy.length > 0 ? `Совпадающие вершины взяты из ${matchedBy.join(', ')}; имена переменных — только подсказка. ` : ''}{nodeDetails.size > 0 ? 'Числа на узлах скопированы из словарей расстояний. ' : ''}Схема выведена из реальных значений снимка; структура может иметь другой смысл.</div>
+++  </article>;
+++}
+++
+++function MatrixVisualization({ variable, values, changed = new Set<string>() }: { variable: Variable; values: number[][]; changed?: Set<string> }) {
+++  const columns = values[0]?.length ?? 0;
+++  return <article className="viz-card matrix-viz">
+++    <div className="viz-title"><div><strong>{variable.name}</strong><span>Числовая матрица</span></div><small>{values.length} × {columns}</small></div>
+++    <div className="matrix-scroll"><table><tbody>{values.map((row, i) => <tr key={i}><th>{i}</th>{row.map((value, j) => <td className={`${value ? 'matrix-active' : ''} ${changed.has(`${i}:${j}`) ? 'matrix-changed' : ''}`} key={j}>{value}</td>)}</tr>)}</tbody></table></div>
+++    <div className="viz-caption">Показаны исходные числовые значения; изменившиеся ячейки подсвечены. Квадратную бинарную матрицу можно также читать как граф смежности.</div>
+++  </article>;
+++}
+++
+++function CategoricalVisualization({ variable, values, changed }: { variable: Variable; values: string[]; changed: Set<number> }) {
+++  return <article className="viz-card categorical-viz"><div className="viz-title"><div><strong>{variable.name}</strong><span>Элементы последовательности</span></div><small>{values.length} шт.</small></div>
+++    <div className="category-list">{values.slice(0, 64).map((value, index) => <span className={changed.has(index) ? 'category-changed' : ''} key={index}><small>{index}</small>{value}</span>)}</div>
+++    <div className="viz-caption">Порядок и подписи взяты из текущего снимка исполнения.{variable.childrenTruncated ? ' Показана только захваченная часть.' : ''}</div>
+++  </article>;
+++}
+++
+++function MappingVisualization({ variable, entries }: { variable: Variable; entries: Array<[string, string]> }) {
+++  return <article className="viz-card mapping-viz"><div className="viz-title"><div><strong>{variable.name}</strong><span>Ключи и значения словаря</span></div><small>{entries.length} пар</small></div>
+++    <div className="mapping-list">{entries.slice(0, 48).map(([key, value]) => <div key={key}><code>{key}</code><span>→</span><code>{value}</code></div>)}</div>
+++    <div className="viz-caption">Содержимое показано как пары словаря, без предположений об алгоритмической роли.{variable.childrenTruncated ? ` Снимок ограничен${variable.childrenOmitted ? `; скрыто пар: ${variable.childrenOmitted}` : ''}.` : ''}</div>
+++  </article>;
+++}
+++
+++function HeapVisualization({ variable, values }: { variable: Variable; values: number[] }) {
+++  const shown = values.slice(0, 31);
+++  const depth = Math.ceil(Math.log2(shown.length + 1));
+++  const width = Math.max(460, 2 ** Math.max(0, depth - 1) * 64);
+++  const height = Math.max(180, depth * 76);
+++  const point = (index: number) => {
+++    const level = Math.floor(Math.log2(index + 1));
+++    const slot = index - (2 ** level - 1);
+++    const count = 2 ** level;
+++    return { x: (slot + 0.5) * width / count, y: 36 + level * 70 };
+++  };
+++  return <article className="viz-card heap-viz"><div className="viz-title"><div><strong>{variable.name}</strong><span>Массив в форме двоичного дерева</span></div><small>{values.length} знач.</small></div>
+++    <div className="heap-scroll"><svg className="heap-canvas" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Дерево по индексам массива ${variable.name}`}>
+++      {shown.map((_, index) => index > 0 && <line className="heap-edge" key={`edge-${index}`} x1={point(Math.floor((index - 1) / 2)).x} y1={point(Math.floor((index - 1) / 2)).y + 17} x2={point(index).x} y2={point(index).y - 17}/>)}
+++      {shown.map((value, index) => <g className="heap-node" key={index}><circle cx={point(index).x} cy={point(index).y} r="16"/><text x={point(index).x} y={point(index).y + 4}>{value}</text><text className="heap-index" x={point(index).x} y={point(index).y + 29}>[{index}]</text></g>)}
+++    </svg></div><div className="viz-caption">Положение дочерних узлов соответствует индексам 2i+1 и 2i+2. Имя переменной похоже на дерево или кучу; это отображение структуры массива, а не проверка свойства кучи.{values.length > shown.length ? ` Показаны первые ${shown.length} значений.` : ''}{variable.childrenTruncated ? ' В снимке захвачена только часть массива.' : ''}</div>
+++  </article>;
+++}
+++
+++function CallTreeBranch({ node }: { node: CallTreeNode }) {
+++  return <li><div><strong>{node.name}</strong><span>строка {node.line} · {node.steps} шагов</span></div>{node.children.length > 0 && <ul>{node.children.map((child) => <CallTreeBranch key={child.id} node={child}/>)}</ul>}</li>;
+++}
+++
+++function CallTreeVisualization({ history }: { history: Snapshot[] }) {
+++  const roots = callTree(history);
+++  if (roots.length === 0) return null;
+++  return <><h2>КАРТА ВЫЗОВОВ</h2><section className="call-tree-card"><ul>{roots.map((root) => <CallTreeBranch key={root.id} node={root}/>)}</ul><p>Дерево построено по стеку вызовов в записанных строковых событиях.</p></section></>;
+++}
+++
+++function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; previous: Snapshot | undefined }) {
+++  const candidates = visualizationCandidates(snapshot);
+++  const indexNames = /^(i|j|k|left|right|low|high|mid|lo|hi|start|end|pivot_index)$/i;
+++  const positions = (snapshot?.variables ?? []).flatMap((variable) => {
+++    if (!indexNames.test(variable.name) || variable.children?.length) return [];
+++    const index = Number(variable.value);
+++    return Number.isInteger(index) ? [{ name: variable.name, index }] : [];
+++  });
+++  const visualizations = candidates.flatMap(({ variable, path, graph, matrix, sequence, categories, mapping, heap }, index) => {
+++    const name = path.join(' › ');
+++    const graphMatchNames = new Set(['visited', 'seen', 'path', 'frontier', 'queue', 'stack', 'current', 'node', 'vertex', 'target', 'start', 'goal', 'neighbor', 'neighbour', 'source', 'destination', 'u', 'v']);
+++    const matchingValues = graph ? (snapshot?.variables ?? []).flatMap((item) => {
+++      const itemName = item.name.replace(/^['"]|['"]$/g, '').toLowerCase();
+++      if (!graphMatchNames.has(itemName)) return [];
+++      const values = [displayScalar(item), ...(item.children ?? []).map(displayScalar)].filter((value): value is string => value !== undefined);
+++      return values.map((value) => ({ value, name: item.name }));
+++    }) : [];
+++    const matchingNodes = new Set(matchingValues.filter((item) => graph?.nodes.includes(item.value)).map((item) => item.value));
+++    const matchedBy = [...new Set(matchingValues.filter((item) => matchingNodes.has(item.value)).map((item) => item.name))];
+++    const nodeDetails = new Map<string, string>();
+++    if (graph) for (const item of snapshot?.variables ?? []) {
+++      if (!/^(dist|distance|distances|cost|costs)$/i.test(item.name) || (item.type ?? '').toLowerCase() !== 'dict') continue;
+++      for (const entry of item.children ?? []) {
+++        const node = displayScalar({ ...entry, value: entry.name, children: undefined });
+++        const value = displayScalar(entry);
+++        if (node !== undefined && value !== undefined && graph.nodes.includes(node)) nodeDetails.set(node, `${item.name}: ${value}`);
+++      }
+++    }
+++    return [
+++      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={matchedBy} nodeDetails={nodeDetails}/> ,
+++      matrix && <MatrixVisualization key={`matrix-${name}`} variable={{ ...variable, name }} values={matrix} changed={changedMatrixCells(previous, snapshot!, path)}/> ,
+++      sequence && <ArrayVisualization key={`array-${name}`} variable={{ ...variable, name }} values={sequence} changed={changedSequenceIndices(previous, snapshot!, path)} positions={positions.filter((position) => position.index >= 0 && position.index < sequence.length)}/> ,
+++      heap && <HeapVisualization key={`heap-${name}`} variable={{ ...variable, name }} values={heap}/> ,
+++      categories && <CategoricalVisualization key={`categories-${name}`} variable={{ ...variable, name }} values={categories} changed={changedCollectionIndices(previous, snapshot!, path)}/> ,
+++      mapping && <MappingVisualization key={`mapping-${name}`} variable={{ ...variable, name }} entries={mapping}/> ,
+++    ].filter(Boolean);
+++  });
+++  return <section className="visualizations">
+++    <h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2>
+++    <div className="visualization-grid">
+++      {visualizations.length > 0 ? visualizations : <p className="viz-empty">Сейчас нет знакомых последовательностей или графовых структур. Все значения по-прежнему доступны в инспекторе ниже.</p>}
+++    </div>
+++  </section>;
+++}
+++
++ function App() {
++   const state = useApp();
++   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
++@@ -65,6 +272,7 @@ function App() {
++   const viewedOutput = state.language === 'python' ? state.history.slice(0, state.cursor + 1).map((snapshot) => snapshot.output ?? '').join('') : state.output;
++   const viewedError = state.language === 'python' ? viewed?.error : state.error;
++   const live = state.current?.status === 'stopped';
+++  const breakpoints = state.breakpoints[state.language];
++   const changed = viewed ? changedNames(state.history[state.cursor - 1], viewed) : new Set<string>();
++
++   useEffect(() => {
++@@ -83,9 +291,9 @@ function App() {
++   useEffect(() => { invoke<string>('adapter_status', { language: state.language }).then(state.setAdapter).catch((error: unknown) => state.setAdapter(String(error))); }, [state.setAdapter, state.language]);
++   useEffect(() => {
++     if (!editor) return;
++-    const decoration = editor.createDecorationsCollection([{ range: new monaco.Range(state.line, 1, state.line, 1), options: { isWholeLine: true, glyphMarginClassName: 'breakpoint-glyph' } }]);
+++    const decoration = editor.createDecorationsCollection(breakpoints.map((bp) => ({ range: new monaco.Range(bp.line, 1, bp.line, 1), options: { glyphMarginClassName: bp.enabled ? (bp.condition.trim() ? 'breakpoint-glyph breakpoint-glyph-conditional' : 'breakpoint-glyph') : 'breakpoint-glyph-disabled', glyphMarginHoverMessage: { value: `Точка останова${bp.condition ? ` · условие: \`${bp.condition}\`` : ''}${bp.enabled ? '' : ' · выключена'}` } } })));
++     return () => decoration.clear();
++-  }, [editor, state.line]);
+++  }, [editor, breakpoints]);
++   const executionLine = viewed?.status === 'stopped' ? viewed.frames?.[0]?.line : undefined;
++   useEffect(() => {
++     if (!editor || !executionLine) return;
++@@ -98,10 +306,13 @@ function App() {
++     state.beginRun(); state.setBusy(true);
++     try {
++       if (state.language === 'python') {
++-        const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300 });
+++        const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300, breakpoints });
++         state.setTrace(trace.snapshots);
+++        if (trace.snapshots.at(-1)?.error) state.setError(trace.snapshots.at(-1)!.error!);
++       } else {
++-        state.setResult(await invoke<Snapshot>('start_debug', { source: state.source, line: state.line }));
+++        const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, breakpoints });
+++        state.verifyBreakpoints(snapshot.breakpoints);
+++        state.setResult(snapshot);
++       }
++     }
++     catch (error) { state.setError(String(error)); }
++@@ -137,18 +348,20 @@ function App() {
++         <button onClick={() => control('stepIn')} disabled={state.busy || !live}>Войти</button>
++         <button onClick={() => control('stepOut')} disabled={state.busy || !live}>Выйти</button>
++         <button onClick={() => control('disconnect')} disabled={state.busy || !state.current}>Завершить</button>
++-        <label>Строка старта <input type="number" min="1" value={state.line} onChange={(e) => state.setLine(Math.max(1, Number(e.target.value) || 1))}/></label>
++       </>}
++     </div>
+++    <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language === 'cpp' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
++     <div className="workspace">
++-      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : 'main.cpp · C++'}</span></div><Editor height="100%" language={state.language === 'python' ? 'python' : 'cpp'} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if (event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS && event.target.position) state.setLine(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
++-      <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `строка ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
++-        <div className="visual-content"><div className="visual-intro">Переменные и структуры из реального запуска. Изменения между записанными шагами подсвечены.</div>
++-          {viewed?.variables?.length ? <div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
++-          <h2>СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
+++      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : 'main.cpp · C++'}</span></div><Editor height="100%" language={state.language === 'python' ? 'python' : 'cpp'} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
+++      <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
+++        <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
+++          {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
+++          {viewed?.variables?.length ? <><Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/><h2>ЗНАЧЕНИЯ И СТРУКТУРЫ</h2><div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div></> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
+++          {state.language === 'python' && <CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/>}
+++          <h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
++         </div></section>
++     </div>
++-    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Шаги записаны из реального запуска Python.' : 'Назад показывает сохранённый снимок; сам процесс остаётся на последнем шаге.'}</small></section>
+++    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Перед каждой подсвеченной строкой записан снимок реального состояния Python.' : 'Снимки сделаны на остановках GDB до выполнения отмеченной строки; назад показывает сохранённое состояние.'}</small></section>
++     <footer className="console"><div className="console-title">ВЫВОД ПРОГРАММЫ</div>{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения появится здесь.'}</pre></footer>
++   </main>;
++ }
++diff --git a/src/style.css b/src/style.css
++index 0e96254..16cccef 100644
++--- a/src/style.css
+++++ b/src/style.css
++@@ -1,3 +1,10 @@
++ :root{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#dce7f1;background:#0d141d;font-synthesis:none}*{box-sizing:border-box}body{margin:0}button,input{font:inherit}.app{height:100vh;min-height:570px;display:flex;flex-direction:column}.topbar{height:52px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid #293847;background:#15202b}.brand{display:flex;align-items:center;gap:12px}.mark{color:#7ac4e8;font-weight:800;font-size:20px}.tag{color:#9cb0c1;font-size:12px;border-left:1px solid #3a4653;padding-left:12px}.status{font-size:12px;color:#8eb0bf}.toolbar{height:46px;display:flex;align-items:center;gap:7px;padding:0 12px;background:#1a2936;border-bottom:1px solid #293847;overflow-x:auto;flex:none}.toolbar button,.timeline button{border:1px solid #405168;background:#263a50;color:#dce9f4;border-radius:4px;padding:6px 9px;white-space:nowrap;cursor:pointer;font-size:12px}.toolbar .primary{background:#236188;border-color:#3386b6}.toolbar button:disabled,.timeline button:disabled{opacity:.42;cursor:default}.toolbar label{margin-left:auto;display:flex;align-items:center;gap:6px;color:#aab8c7;font-size:12px;white-space:nowrap}.toolbar input{width:55px;background:#101b28;border:1px solid #405168;color:#e3edf6;padding:5px;border-radius:3px}.workspace{display:flex;flex:1;min-height:0}.editor-pane{flex:1;min-width:0;display:flex;flex-direction:column;background:#1e1e1e;border-right:1px solid #293847}.visual-pane{flex:1;min-width:0;display:flex;flex-direction:column;background:#111b26}.pane-heading{height:37px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:11px;font-weight:700;letter-spacing:.1em;color:#a6bbc9;border-bottom:1px solid #293847}.pane-heading span{font-size:11px;font-weight:400;letter-spacing:0;color:#83a6bb}.visual-content{padding:18px;overflow:auto;flex:1}.visual-intro,.empty{color:#849dad;font-size:12px;line-height:1.55}.empty{padding:38px 20px;text-align:center;border:1px dashed #385064;border-radius:8px;margin-top:24px}.variable-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin:17px 0 25px}.variable-card{border:1px solid #344757;background:#1b2a39;border-radius:8px;padding:12px;min-width:0}.variable-card.changed{border-color:#67b6da;box-shadow:0 0 0 1px #67b6da55}.variable-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px}.variable-head strong{color:#dfebf5}.variable-head span{color:#7d9bb2;font-size:11px}.variable-head code{margin-left:auto;color:#b5dcab;overflow:hidden;text-overflow:ellipsis}.sequence{display:flex;align-items:flex-end;gap:4px;margin-top:12px;overflow-x:auto;padding-bottom:4px}.sequence-item{display:flex;flex-direction:column;align-items:center;min-width:34px;gap:3px}.bar-track{height:76px;width:28px;display:flex;align-items:flex-end;justify-content:center}.bar{width:24px;background:linear-gradient(#75c1e0,#28799e);border-radius:3px 3px 0 0;min-height:5px}.bar.negative{background:linear-gradient(#e9aa77,#a66647)}.sequence-item code{font-size:11px;color:#e1edf4}.sequence-item small{font-size:10px;color:#7995a9}.children{border-left:1px solid #486078;padding-left:8px;margin-top:10px}.children .variable-card{padding:7px;margin-top:6px}.visual-content h2{color:#9fb5c3;font-size:11px;letter-spacing:.1em;margin:28px 0 10px}.stack-list{display:flex;flex-direction:column;gap:6px}.stack-list>div{display:flex;justify-content:space-between;gap:10px;background:#1a2936;border:1px solid #304658;border-radius:5px;padding:9px 11px;font-size:12px}.stack-list span{color:#8eafc2}.stack-list p{font-size:12px;color:#8296a8}.timeline{flex:none;padding:11px 18px;background:#152331;border-top:1px solid #293847}.timeline-head{display:flex;justify-content:space-between;font-size:11px;color:#a9becd;letter-spacing:.08em}.timeline-head span{letter-spacing:0;color:#81a9bd}.timeline-controls{display:flex;align-items:center;gap:12px;margin:8px 0}.timeline input{flex:1;accent-color:#69b8de}.timeline small{font-size:11px;color:#7896a8}.console{height:110px;flex:none;overflow:auto;border-top:1px solid #293847;background:#101924;padding:12px 18px}.console-title{color:#9daaba;font-size:11px;letter-spacing:.11em;font-weight:700}.console pre{margin:7px 0;color:#9db0c0;font-size:12px;white-space:pre-wrap}.console .error{color:#f09494}.breakpoint-glyph{background:#e1666e;border-radius:50%;width:11px!important;height:11px!important;margin-left:4px;margin-top:4px}.execution-line{background:rgba(107,177,214,.18);border-left:2px solid #78badf}@media(max-width:850px){.workspace{flex-direction:column}.editor-pane,.visual-pane{min-height:0}.visual-content{padding:10px}.app{min-height:650px}}
++-.timeline .speed{display:flex;align-items:center;gap:6px;color:#9eb8c9;font-size:11px;white-space:nowrap}.timeline select{background:#263a50;color:#dce9f4;border:1px solid #405168;border-radius:4px;padding:5px}
++-.toolbar label:first-child{margin-left:0}.toolbar select{background:#101b28;border:1px solid #405168;color:#e3edf6;padding:5px;border-radius:3px;font:inherit}
+++.timeline .speed{display:flex;align-items:center;gap:6px;color:#9eb8c9;font-size:11px;white-space:nowrap}.timeline select{background-color:#263a50;color:#e3edf5;border:1px solid #52677e;border-radius:5px;padding:6px 28px 6px 9px}
+++.toolbar label:first-child{margin-left:0}.toolbar select,.timeline select{appearance:none!important;-webkit-appearance:none!important;color-scheme:dark;background-image:linear-gradient(45deg,transparent 50%,#b8cbd8 50%),linear-gradient(135deg,#b8cbd8 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 8px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;font:inherit}.toolbar select{background-color:#101b28!important;border:1px solid #52677e!important;color:#e3edf5!important;padding:7px 28px 7px 10px!important;border-radius:5px!important}.timeline select{background-color:#263a50!important;color:#e3edf5!important;border-color:#52677e!important}.toolbar select option,.timeline select option{background:#162433;color:#e3edf5}
+++
+++.visualizations{margin:18px 0 28px}.visualizations>h2,.visual-content>h2{color:#9fb5c3;font-size:11px;letter-spacing:.1em;margin:0 0 10px}.visualization-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px}.viz-card{min-width:0;overflow:hidden;border:1px solid #314b5d;border-radius:10px;background:linear-gradient(145deg,#1d3040,#172430);box-shadow:0 7px 22px #07111b66}.viz-title{min-height:54px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-bottom:1px solid #344b5a}.viz-title>div{display:flex;flex-direction:column;gap:4px;min-width:0}.viz-title strong{color:#e2eef6;font-size:13px;overflow:hidden;text-overflow:ellipsis}.viz-title span,.viz-title small{color:#87a4b8;font-size:10px}.viz-title small{text-align:right;white-space:nowrap}.viz-bars{height:172px;display:flex;align-items:flex-end;gap:5px;overflow-x:auto;padding:20px 14px 8px;background:radial-gradient(ellipse at 50% 100%,#1d465b66,transparent 70%)}.viz-bar-item{flex:1 0 22px;max-width:48px;min-width:22px;display:flex;flex-direction:column;align-items:center;gap:5px}.viz-bar-track{height:118px;width:100%;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid #466477}.viz-bar{width:min(28px,82%);min-height:3px;border-radius:5px 5px 1px 1px;background:linear-gradient(180deg,#8fe1dc,#3d9db3 65%,#277089);box-shadow:0 0 13px #51b6c366;transition:height .2s ease,filter .2s ease}.viz-bar.negative{background:linear-gradient(180deg,#ffd08a,#d48067);align-self:flex-start;border-radius:1px 1px 5px 5px}.viz-bar-item.touched .viz-bar{background:linear-gradient(180deg,#fbd46f,#ee9555 70%,#ce654e);filter:drop-shadow(0 0 8px #f4a35a99)}.viz-bar-item code{max-width:100%;overflow:hidden;color:#e3edf5;font-size:10px;text-overflow:ellipsis}.viz-bar-item small{color:#6e8ca0;font-size:9px}.viz-caption{padding:9px 13px 11px;color:#819caf;font-size:10px;line-height:1.5;border-top:1px solid #304554}.graph-canvas{display:block;width:100%;height:auto;max-height:300px;padding:4px 8px;background:radial-gradient(ellipse at center,#1d3948 0%,#172633 70%)}.graph-edge{stroke:#78badf;stroke-width:1.7;opacity:.72}.graph-weight{fill:#e9cf87;font-size:10px;text-anchor:middle;paint-order:stroke;stroke:#172633;stroke-width:4px;stroke-linejoin:round}.graph-node circle{fill:#225b70;stroke:#92dfdb;stroke-width:2;filter:drop-shadow(0 2px 6px #050e15aa)}.graph-node text{fill:#edf8fb;text-anchor:middle;font-size:10px;font-weight:650;pointer-events:none}.matrix-scroll{overflow:auto;padding:14px}.matrix-scroll table{border-collapse:separate;border-spacing:3px;margin:auto}.matrix-scroll th,.matrix-scroll td{min-width:27px;height:26px;text-align:center;border-radius:4px;font-size:10px}.matrix-scroll th{color:#7696aa;font-weight:500}.matrix-scroll td{color:#c8d8e2;background:#263947}.matrix-scroll td.matrix-active{color:#0d2028;background:linear-gradient(145deg,#8de0d4,#4d9eb0);font-weight:700;box-shadow:0 0 10px #57b2aa55}.viz-empty{grid-column:1/-1;color:#819caf;font-size:11px;line-height:1.5;border:1px dashed #385064;border-radius:8px;padding:14px}.sequence-summary{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.sequence-summary code{padding:3px 5px;border-radius:3px;color:#bcd2df;background:#12202b;font-size:10px}
+++.viz-bar-track.signed{position:relative;align-items:center;border-bottom:0}.viz-bar-track.signed::after{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:#466477}.viz-bar-track.signed .viz-bar{position:absolute;bottom:50%;z-index:1}.viz-bar-track.signed .viz-bar.negative{top:50%;bottom:auto;border-radius:0 0 5px 5px}.graph-scroll{max-width:100%;max-height:420px;overflow:auto;background:radial-gradient(ellipse at center,#1d3948 0%,#172633 70%)}.graph-canvas{max-height:none!important;min-height:260px}.graph-viz{overflow:hidden}
+++.graph-edge-changed{stroke:#f3b35f;stroke-width:3;opacity:1}.graph-node-matched circle{fill:#a87638;stroke:#ffe19a;stroke-width:3;filter:drop-shadow(0 0 8px #f4bc62aa)}.graph-node .graph-node-detail{fill:#ffdc91;font-size:8px;stroke:none}.viz-bar-item small em{display:block;color:#ffce70;font-style:normal;font-weight:700;font-size:9px}.matrix-scroll td.matrix-changed{outline:2px solid #f3b35f;outline-offset:1px;color:#fff4d6}.category-list{display:flex;flex-wrap:wrap;gap:7px;padding:13px}.category-list span{display:flex;flex-direction:column;gap:3px;max-width:180px;overflow:hidden;text-overflow:ellipsis;border:1px solid #3c596b;border-radius:6px;padding:6px 9px;background:#1a2c39;color:#dceaf2;font-size:11px}.category-list span small{color:#7d9bb0;font-size:9px}.category-list .category-changed{border-color:#f3b35f;box-shadow:0 0 0 1px #f3b35f55}.mapping-list{max-height:280px;overflow:auto;padding:8px 12px}.mapping-list>div{display:grid;grid-template-columns:minmax(50px,1fr) 22px minmax(50px,2fr);align-items:center;gap:7px;padding:5px;border-bottom:1px solid #314858;font-size:10px}.mapping-list code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c5d9e5}.mapping-list span{color:#79abc4;text-align:center}.heap-scroll{max-width:100%;max-height:340px;overflow:auto;padding:8px;background:#172633}.heap-canvas{display:block;width:100%;min-width:460px;height:auto;margin:auto}.heap-edge{stroke:#66899b;stroke-width:1.5}.heap-node circle{fill:#225b70;stroke:#92dfdb;stroke-width:2}.heap-node text{fill:#edf8fb;text-anchor:middle;font-size:11px}.heap-node .heap-index{fill:#84a2b3;font-size:8px}.call-tree-card{border:1px solid #314b5d;border-radius:8px;padding:12px;background:#182735}.call-tree-card ul{list-style:none;margin:0;padding-left:17px;border-left:1px solid #416176}.call-tree-card>ul{padding-left:0;border-left:0}.call-tree-card li{padding:4px 0}.call-tree-card li>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #2e4657;padding:6px 4px;font-size:11px}.call-tree-card li strong{color:#dceaf2}.call-tree-card li span,.call-tree-card p{color:#86a4b7;font-size:10px}.call-tree-card p{margin:9px 3px 0}.truncation-note{margin-top:7px;color:#dfb978;font-size:10px}
+++.breakpoint-panel{flex:none;max-height:132px;overflow:auto;padding:7px 12px;background:#111c27;border-bottom:1px solid #293847}.breakpoint-heading{display:flex;align-items:center;gap:12px;color:#e1888d;font-size:10px;font-weight:700;letter-spacing:.08em}.breakpoint-heading span,.breakpoint-empty{color:#8299a9;font-size:10px;font-weight:400;letter-spacing:0}.breakpoint-empty{padding:7px 0}.breakpoint-row{display:flex;align-items:center;gap:12px;min-height:34px;padding:4px 0;border-bottom:1px solid #243544}.breakpoint-row.disabled{opacity:.55}.breakpoint-enabled{display:flex;align-items:center;gap:6px;min-width:94px;color:#e2d9d9;font-size:11px}.breakpoint-enabled input{accent-color:#e1666e}.condition-field{display:flex;align-items:center;gap:7px;flex:1;color:#8499a8;font-size:10px}.condition-field input{width:100%;min-width:100px;border:1px solid #35495a;border-radius:4px;background:#0d1721;color:#dce7f1;padding:5px 8px;font:11px ui-monospace,monospace}.condition-field input:focus{outline:1px solid #68a9c8;border-color:#68a9c8}.breakpoint-remove{border:0;background:transparent;color:#dc888b;font-size:19px;cursor:pointer;padding:0 8px}.breakpoint-glyph-disabled{background:#65717a;border-radius:50%;width:9px!important;height:9px!important;margin-left:5px;margin-top:5px;opacity:.65}.breakpoint-glyph{cursor:pointer}
+++.breakpoint-verification{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#90b3c2}.breakpoint-verification.verified{color:#8fca9b}.breakpoint-verification.rejected{color:#e49a86}
+++.breakpoint-glyph-conditional{background:#e8a34b!important;box-shadow:0 0 7px #e8a34b88}
++diff --git a/src/trace.ts b/src/trace.ts
++index 32c1a7b..ad2e0a9 100644
++--- a/src/trace.ts
+++++ b/src/trace.ts
++@@ -1,11 +1,311 @@
++ export type Frame = { id: number; name: string; line: number; source?: { path?: string } };
++-export type Variable = { name: string; value: string; type?: string; variablesReference: number; children?: Variable[] };
+++export type Variable = {
+++  name: string; value: string; type?: string; variablesReference: number; children?: Variable[];
+++  objectId?: string; referenceTo?: string; childrenTruncated?: boolean; childrenOmitted?: number;
+++};
++ export type Snapshot = {
++   status: 'stopped' | 'terminated' | 'disconnected';
++-  reason?: string; frames?: Frame[]; variables?: Variable[]; output?: string;
+++  reason?: string; frames?: Frame[]; variables?: Variable[]; variablesTruncated?: boolean; output?: string;
+++  breakpoints?: Array<{ line: number; verified: boolean; message?: string }>;
++   error?: string;
++ };
++
+++export type Edge = { from: string; to: string; weight?: string };
+++export type InferredGraph = {
+++  name: string; nodes: string[]; edges: Edge[]; directed: boolean;
+++  source: 'adjacency' | 'edge-list' | 'matrix' | 'records' | 'object-references';
+++  layout?: 'tree' | 'list'; truncated?: boolean;
+++};
+++
+++export function containsTruncation(variable: Variable): boolean {
+++  return !!variable.childrenTruncated || !!variable.children?.some(containsTruncation);
+++}
+++
+++export function scalarNumber(variable: Variable): number | undefined {
+++  if (!variable.value.trim() || variable.children?.length) return undefined;
+++  const value = Number(variable.value.trim());
+++  return Number.isFinite(value) ? value : undefined;
+++}
+++
+++export function displayScalar(variable: Variable): string | undefined {
+++  if (variable.children?.length) return undefined;
+++  const value = variable.value.trim();
+++  if (value === 'None' || value === 'True' || value === 'False' || value === 'null' || value === 'undefined') return value;
+++  if (/^(['"]).*\1$/s.test(value)) {
+++    const body = value.slice(1, -1);
+++    return value[0] === '"' ? (() => { try { return JSON.parse(value) as string; } catch { return body; } })() : body.replaceAll("\\'", "'").replaceAll('\\\\', '\\');
+++  }
+++  if (Number.isFinite(Number(value))) return value;
+++  return undefined;
+++}
+++
+++export function numericSequence(variable: Variable): number[] | undefined {
+++  if (!isSequence(variable) || !variable.children?.length) return undefined;
+++  const values = variable.children.map(scalarNumber);
+++  return values.every((value): value is number => value !== undefined) ? values : undefined;
+++}
+++
+++export function categoricalSequence(variable: Variable): string[] | undefined {
+++  if (!isSequence(variable) || !variable.children?.length || numericSequence(variable)) return undefined;
+++  const values = variable.children.map(displayScalar);
+++  return values.every((value): value is string => value !== undefined) ? values : undefined;
+++}
+++
+++export function mappingEntries(variable: Variable): Array<[string, string]> | undefined {
+++  const type = (variable.type ?? '').toLowerCase();
+++  if (!['dict', 'mapping', 'defaultdict', 'orderedict'].some((name) => type.includes(name))) return undefined;
+++  return (variable.children ?? []).map((entry) => [entry.name, entry.children?.length ? `${entry.type ?? 'object'} (${entry.children.length})` : entry.value]);
+++}
+++
+++export function matrixValues(variable: Variable): number[][] | undefined {
+++  if (!isSequence(variable) || !variable.children?.length || variable.childrenTruncated) return undefined;
+++  const rows = variable.children.map((row) => numericSequence(row));
+++  if (variable.children.some((row) => row.childrenTruncated) || rows.some((row) => !row || row.length === 0) || rows.length > 48 || rows.some((row) => row!.length !== rows[0]!.length) || rows[0]!.length > 48) return undefined;
+++  return rows as number[][];
+++}
+++
+++const builtinContainers = new Set(['list', 'tuple', 'dict', 'set', 'frozenset', 'deque']);
+++
+++export function inferObjectGraph(variable: Variable): InferredGraph | undefined {
+++  const nodes: string[] = [];
+++  const labels = new Map<string, string>();
+++  const edges: Edge[] = [];
+++  const addNode = (id: string, label: string) => {
+++    if (!labels.has(id)) { nodes.push(id); labels.set(id, label); }
+++  };
+++  const visit = (item: Variable, parentObject: string | undefined, path: string[]) => {
+++    const type = (item.type ?? '').toLowerCase();
+++    const isCustomObject = !!item.objectId && !builtinContainers.has(type) && !['str', 'int', 'float', 'bool', 'none', 'bytes'].includes(type);
+++    let owner = parentObject;
+++    if (isCustomObject && item.objectId) {
+++      addNode(item.objectId, `${item.type} · ${path.at(-1) ?? item.name}`);
+++      if (!item.referenceTo && parentObject && parentObject !== item.objectId) edges.push({ from: parentObject, to: item.objectId, weight: item.name });
+++      owner = item.objectId;
+++    }
+++    if (item.referenceTo) {
+++      addNode(item.referenceTo, `${item.type} · ссылка`);
+++      if (parentObject) edges.push({ from: parentObject, to: item.referenceTo, weight: item.name });
+++    }
+++    for (const child of item.children ?? []) visit(child, owner, [...path, child.name]);
+++  };
+++  visit(variable, undefined, [variable.name]);
+++  if (nodes.length < 2 || edges.length === 0) return undefined;
+++
+++  const incoming = new Map(nodes.map((node) => [node, 0]));
+++  const adjacent = new Map(nodes.map((node) => [node, new Set<string>()]));
+++  for (const edge of edges) {
+++    incoming.set(edge.to, (incoming.get(edge.to) ?? 0) + 1);
+++    adjacent.get(edge.from)?.add(edge.to);
+++    adjacent.get(edge.to)?.add(edge.from);
+++  }
+++  const roots = nodes.filter((node) => incoming.get(node) === 0);
+++  const reached = new Set<string>(nodes.length ? [nodes[0]] : []);
+++  const queue = [...reached];
+++  for (const node of queue) for (const neighbor of adjacent.get(node) ?? []) if (!reached.has(neighbor)) { reached.add(neighbor); queue.push(neighbor); }
+++  const connected = reached.size === nodes.length;
+++  const isList = connected && nodes.every((node) => (adjacent.get(node)?.size ?? 0) <= 2) && edges.length >= nodes.length - 1;
+++  const isTree = connected && roots.length === 1 && nodes.every((node) => node === roots[0] || incoming.get(node) === 1) && edges.length === nodes.length - 1;
+++  const layout = isList ? 'list' : isTree ? 'tree' : undefined;
+++  const names = new Map(nodes.map((node, index) => [node, `${labels.get(node) ?? node} #${index + 1}`]));
+++  return {
+++    name: variable.name,
+++    nodes: nodes.map((node) => names.get(node)!),
+++    edges: edges.map((edge) => ({ from: names.get(edge.from)!, to: names.get(edge.to)!, weight: edge.weight })),
+++    directed: true, source: 'object-references', layout, truncated: containsTruncation(variable),
+++  };
+++}
+++
+++export function inferGraph(variable: Variable): InferredGraph | undefined {
+++  const nodes = new Set<string>();
+++  const edges: Edge[] = [];
+++  const addEdge = (from: string, to: string, weight?: string) => {
+++    nodes.add(from); nodes.add(to); edges.push(weight === undefined ? { from, to } : { from, to, weight });
+++  };
+++  const children = variable.children ?? [];
+++  const type = (variable.type ?? '').toLowerCase();
+++  const isContainer = (item: Variable) => ['list', 'tuple', 'set', 'frozenset', 'array'].includes((item.type ?? '').toLowerCase()) || isSequence(item);
+++  const isMapping = (item: Variable) => (item.type ?? '').toLowerCase().includes('dict') || (item.type ?? '').toLowerCase().includes('map');
+++
+++  // An adjacency map/dict has node keys mapped to lists of neighboring nodes.
+++  if (type === 'dict' || type.includes('dict')) {
+++    const adjacency = children.length > 0 && children.every((entry) => isContainer(entry) || isMapping(entry) || entry.value.trim() === '[]');
+++    if (adjacency) {
+++      for (const entry of children) {
+++        const from = displayScalar({ ...entry, value: entry.name, children: undefined }) ?? entry.name;
+++        nodes.add(from);
+++        if (isMapping(entry)) {
+++          for (const [neighborName, neighbor] of (entry.children ?? []).map((neighbor) => [neighbor.name, neighbor] as const)) {
+++            const to = displayScalar({ ...neighbor, value: neighborName, children: undefined });
+++            const weight = displayScalar(neighbor);
+++            if (to !== undefined) addEdge(from, to, weight);
+++          }
+++          continue;
+++        }
+++        for (const neighbor of entry.children ?? []) {
+++          const parts = neighbor.children ?? [];
+++          if (parts.length >= 2 && isContainer(neighbor)) {
+++            const to = displayScalar(parts[0]);
+++            const weight = displayScalar(parts[1]);
+++            if (to !== undefined) addEdge(from, to, weight);
+++          } else {
+++            const to = displayScalar(neighbor);
+++            if (to !== undefined) addEdge(from, to);
+++          }
+++        }
+++      }
+++      if (nodes.size > 0) {
+++        const connections = new Set(edges.map((edge) => `${edge.from}\0${edge.to}\0${edge.weight ?? ''}`));
+++        const directed = edges.some((edge) => !connections.has(`${edge.to}\0${edge.from}\0${edge.weight ?? ''}`));
+++        return { name: variable.name, nodes: [...nodes], edges, directed, source: 'adjacency', truncated: containsTruncation(variable) };
+++      }
+++    }
+++  }
+++
+++  // A square 0/1 matrix is unambiguous enough to infer as a graph.
+++  const matrix = matrixValues(variable);
+++  if (matrix && matrix.length === matrix[0]?.length && matrix.every((row) => row.every((cell) => cell === 0 || cell === 1))) {
+++    matrix.forEach((row, i) => row.forEach((connected, j) => { if (connected) addEdge(String(i), String(j)); }));
+++    if (edges.length > 0) {
+++      const directed = matrix.some((row, i) => row.some((cell, j) => cell !== matrix[j][i]));
+++      return { name: variable.name, nodes: matrix.map((_, i) => String(i)), edges, directed, source: 'matrix', truncated: containsTruncation(variable) };
+++    }
+++  }
+++
+++  // A list of pairs/triples is a common user-defined edge-list representation.
+++  if (isContainer(variable)) {
+++    const records = children.map((item) => item.children ?? []);
+++    if (records.length > 0 && records.every((parts) => parts.length >= 2 && parts.length <= 3 && parts.slice(0, 2).every((part) => displayScalar(part) !== undefined))) {
+++      for (const parts of records) {
+++        const from = displayScalar(parts[0])!;
+++        const to = displayScalar(parts[1])!;
+++        const weight = parts.length === 3 ? displayScalar(parts[2]) : undefined;
+++        addEdge(from, to, weight);
+++      }
+++      return { name: variable.name, nodes: [...nodes], edges, directed: true, source: 'edge-list', truncated: containsTruncation(variable) };
+++    }
+++  }
+++
+++  // Lists of objects with recognizable endpoint fields can be drawn without
+++  // assuming a particular edge class or algorithm.
+++  const endpointNames = { from: ['from', 'source', 'u', 'start'], to: ['to', 'target', 'v', 'end'] };
+++  const records = children.map((item) => item.children ?? []);
+++  if (records.length > 0 && records.every((fields) => {
+++    const names = fields.map((field) => field.name.replace(/^['"]|['"]$/g, '').toLowerCase());
+++    return endpointNames.from.some((name) => names.includes(name)) && endpointNames.to.some((name) => names.includes(name));
+++  })) {
+++    for (const fields of records) {
+++      const field = (names: string[]) => fields.find((item) => names.includes(item.name.replace(/^['"]|['"]$/g, '').toLowerCase()));
+++      const from = displayScalar(field(endpointNames.from)!);
+++      const to = displayScalar(field(endpointNames.to)!);
+++      if (from !== undefined && to !== undefined) addEdge(from, to);
+++    }
+++    if (edges.length > 0) return { name: variable.name, nodes: [...nodes], edges, directed: true, source: 'records', truncated: containsTruncation(variable) };
+++  }
+++  return undefined;
+++}
+++
+++export function variableAtPath(snapshot: Snapshot | undefined, path: string[]): Variable | undefined {
+++  if (!path.length) return undefined;
+++  let value = snapshot?.variables?.find((variable) => variable.name === path[0]);
+++  for (const part of path.slice(1)) value = value?.children?.find((child) => child.name === part);
+++  return value;
+++}
+++
+++export function changedSequenceIndices(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<number> {
+++  const before = variableAtPath(previous, path);
+++  const after = variableAtPath(current, path);
+++  const beforeValues = before && numericSequence(before);
+++  const afterValues = after && numericSequence(after);
+++  if (!afterValues || !beforeValues) return new Set();
+++  return new Set(afterValues.flatMap((value, index) => beforeValues?.[index] !== value ? [index] : []));
+++}
+++
+++export function changedCollectionIndices(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<number> {
+++  const before = variableAtPath(previous, path)?.children ?? [];
+++  const after = variableAtPath(current, path)?.children ?? [];
+++  return new Set(after.flatMap((item, index) => {
+++    const old = before[index];
+++    return !old || old.value !== item.value || old.type !== item.type || old.objectId !== item.objectId || old.referenceTo !== item.referenceTo ? [index] : [];
+++  }));
+++}
+++
+++export function changedMatrixCells(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<string> {
+++  const before = variableAtPath(previous, path);
+++  const after = variableAtPath(current, path);
+++  const oldMatrix = before && matrixValues(before);
+++  const newMatrix = after && matrixValues(after);
+++  if (!oldMatrix || !newMatrix) return new Set();
+++  const cells = new Set<string>();
+++  newMatrix.forEach((row, i) => row.forEach((value, j) => { if (oldMatrix[i]?.[j] !== value) cells.add(`${i}:${j}`); }));
+++  return cells;
+++}
+++
+++export function changedGraphEdges(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<string> {
+++  const oldValue = variableAtPath(previous, path);
+++  const newValue = variableAtPath(current, path);
+++  const oldGraph = oldValue && (inferGraph(oldValue) ?? inferObjectGraph(oldValue));
+++  const newGraph = newValue && (inferGraph(newValue) ?? inferObjectGraph(newValue));
+++  if (!newGraph) return new Set();
+++  const key = (edge: Edge) => JSON.stringify([edge.from, edge.to, edge.weight ?? '']);
+++  const oldEdges = new Set((oldGraph?.edges ?? []).map(key));
+++  return new Set(newGraph.edges.filter((edge) => !oldEdges.has(key(edge))).map(key));
+++}
+++
+++export type VisualizationCandidate = {
+++  variable: Variable; path: string[]; graph?: InferredGraph; matrix?: number[][]; sequence?: number[];
+++  categories?: string[]; mapping?: Array<[string, string]>; heap?: number[];
+++};
+++
+++export function visualizationCandidates(snapshot: Snapshot | null): VisualizationCandidate[] {
+++  const result: VisualizationCandidate[] = [];
+++  const visit = (variable: Variable, path: string[]) => {
+++    if (result.length >= 16) return;
+++    const graph = inferGraph(variable);
+++    const objectGraph = graph ? undefined : inferObjectGraph(variable);
+++    const matrix = matrixValues(variable);
+++    const sequence = graph || objectGraph || matrix ? undefined : numericSequence(variable);
+++    const categories = graph || objectGraph || matrix || sequence ? undefined : categoricalSequence(variable);
+++    const mapping = graph || objectGraph || matrix || sequence || categories ? undefined : mappingEntries(variable);
+++    const heap = sequence && /heap|tree/i.test(variable.name) ? sequence : undefined;
+++    if (graph || objectGraph || matrix || sequence || categories || mapping) {
+++      result.push({ variable, path, graph: graph ?? objectGraph, matrix, sequence, categories, mapping, heap });
+++      return;
+++    }
+++    for (const child of variable.children ?? []) visit(child, [...path, child.name]);
+++  };
+++  for (const variable of snapshot?.variables ?? []) visit(variable, [variable.name]);
+++  return result;
+++}
+++
+++export type CallTreeNode = { id: string; name: string; line: number; steps: number; children: CallTreeNode[] };
+++
+++export function callTree(history: Snapshot[]): CallTreeNode[] {
+++  const roots: CallTreeNode[] = [];
+++  let priorFrames: Frame[] = [];
+++  let priorNodes: CallTreeNode[] = [];
+++  let occurrence = 0;
+++  for (const snapshot of history) {
+++    const frames = [...(snapshot.frames ?? [])].reverse();
+++    let shared = 0;
+++    while (shared < priorFrames.length && shared < frames.length && priorFrames[shared].id === frames[shared].id) shared++;
+++    const nodes = priorNodes.slice(0, shared);
+++    let siblings = shared ? nodes[shared - 1].children : roots;
+++    for (const frame of frames.slice(shared)) {
+++      const node: CallTreeNode = { id: `call-${occurrence++}`, name: frame.name, line: frame.line, steps: 0, children: [] };
+++      siblings.push(node);
+++      nodes.push(node);
+++      siblings = node.children;
+++    }
+++    frames.forEach((frame, index) => {
+++      const node = nodes[index];
+++      if (node) { node.steps++; node.line = frame.line; }
+++    });
+++    priorFrames = frames;
+++    priorNodes = nodes;
+++  }
+++  return roots;
+++}
+++
++ export function isSequence(variable: Variable): boolean {
++   return !!variable.children?.length && variable.children.every((child, index) =>
++     child.name === `[${index}]` || child.name === String(index));
+diff --git a/src-tauri/Cargo.toml b/src-tauri/Cargo.toml
+index f7cf689..32ddfce 100644
+--- a/src-tauri/Cargo.toml
++++ b/src-tauri/Cargo.toml
+@@ -3 +3 @@ name = "algo-view"
+-version = "0.1.0-alpha.2"
++version = "0.1.0-alpha.3"
+diff --git a/src-tauri/src/debug.rs b/src-tauri/src/debug.rs
+index cee4c2e..3457ca1 100644
+--- a/src-tauri/src/debug.rs
++++ b/src-tauri/src/debug.rs
+@@ -35 +35 @@ impl SessionManager {
+-    pub fn start(&self, source_text: String, line: u64) -> Result<Value, String> {
++    pub fn start(&self, source_text: String, breakpoints: Vec<Value>) -> Result<Value, String> {
+@@ -39,2 +39,5 @@ impl SessionManager {
+-        if line == 0 {
+-            return Err("Breakpoint line must be positive".into());
++        if breakpoints
++            .iter()
++            .any(|bp| bp["line"].as_u64().unwrap_or(0) == 0)
++        {
++            return Err("Breakpoint lines must be positive".into());
+@@ -81 +84,12 @@ impl SessionManager {
+-        std::thread::scope(|scope| {
++        let dap_breakpoints: Vec<Value> = breakpoints
++            .iter()
++            .filter(|bp| bp["enabled"] != false)
++            .map(|bp| {
++                let mut dap = json!({"line":bp["line"]});
++                if let Some(condition) = bp["condition"].as_str().filter(|c| !c.trim().is_empty()) {
++                    dap["condition"] = json!(condition);
++                }
++                dap
++            })
++            .collect();
++        let breakpoint_result = std::thread::scope(|scope| {
+@@ -85 +99 @@ impl SessionManager {
+-                    json!({"program":binary,"stopOnEntry":false}),
++                    json!({"program":binary,"stopOnEntry":dap_breakpoints.is_empty()}),
+@@ -94 +108 @@ impl SessionManager {
+-                    json!({"source":{"path":session.source},"breakpoints":[{"line":line}]}),
++                    json!({"source":{"path":session.source},"breakpoints":dap_breakpoints}),
+@@ -98,6 +112 @@ impl SessionManager {
+-            if breakpoints["body"]["breakpoints"]
+-                .as_array()
+-                .is_none_or(|b| b.is_empty())
+-            {
+-                return Err("Adapter rejected breakpoint".to_string());
+-            }
++            let verification = breakpoints["body"]["breakpoints"].clone();
+@@ -113 +122 @@ impl SessionManager {
+-            Ok::<(), String>(())
++            Ok::<Value, String>(verification)
+@@ -115 +124,2 @@ impl SessionManager {
+-        let snapshot = snapshot(&mut session)?;
++        let mut snapshot = snapshot(&mut session)?;
++        snapshot["breakpoints"] = breakpoint_result;
+@@ -262 +272 @@ mod tests {
+-        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), 4).unwrap();
++        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), vec![json!({"line":4,"condition":"value == 42","enabled":true})]).unwrap();
+@@ -279 +289 @@ mod tests {
+-        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), 3).unwrap();
++        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), vec![json!({"line":3,"enabled":true})]).unwrap();
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index 739f227..1394293 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -7,0 +8,8 @@ use tauri::State;
++#[cfg(not(windows))]
++fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
++    let paths = std::env::var_os("PATH")?;
++    std::env::split_paths(&paths)
++        .map(|directory| directory.join(name))
++        .find(|candidate| candidate.is_file())
++}
++
+@@ -17,5 +25,21 @@ fn adapter_status(language: String) -> Result<String, String> {
+-        let path = std::path::Path::new("/usr/bin/gdb");
+-        if path.is_file() {
+-            Ok(format!("Доступен локальный runtime: {}", path.display()))
+-        } else {
+-            Err(format!("Локальный runtime не найден: {}", path.display()))
++        let compiler = find_on_path("clang++");
++        let debugger = std::path::Path::new("/usr/bin/gdb");
++        match (compiler, debugger.is_file()) {
++            (Some(compiler), true) => Ok(format!(
++                "C++ доступен · clang++: {} · GDB DAP: {}",
++                compiler.display(),
++                debugger.display()
++            )),
++            (compiler, gdb_found) => {
++                let mut missing = Vec::new();
++                if compiler.is_none() {
++                    missing.push("clang++");
++                }
++                if !gdb_found {
++                    missing.push("/usr/bin/gdb");
++                }
++                Err(format!(
++                    "C++ недоступен: не найден {}. Установите инструменты сборки и отладки C++.",
++                    missing.join(" и ")
++                ))
++            }
+@@ -27,4 +51,10 @@ fn adapter_status(language: String) -> Result<String, String> {
+-async fn trace_python(source: String, max_steps: u32) -> Result<Value, String> {
+-    tauri::async_runtime::spawn_blocking(move || python_trace::capture(source, max_steps))
+-        .await
+-        .map_err(|e| e.to_string())?
++async fn trace_python(
++    source: String,
++    max_steps: u32,
++    breakpoints: Vec<Value>,
++) -> Result<Value, String> {
++    tauri::async_runtime::spawn_blocking(move || {
++        python_trace::capture(source, max_steps, breakpoints)
++    })
++    .await
++    .map_err(|e| e.to_string())?
+@@ -37 +67 @@ async fn start_debug(
+-    line: u64,
++    breakpoints: Vec<Value>,
+@@ -41 +71 @@ async fn start_debug(
+-        let _ = (state, source, line);
++        let _ = (state, source, breakpoints);
+@@ -47 +77 @@ async fn start_debug(
+-        tauri::async_runtime::spawn_blocking(move || manager.start(source, line))
++        tauri::async_runtime::spawn_blocking(move || manager.start(source, breakpoints))
+diff --git a/src-tauri/src/python_trace.py b/src-tauri/src/python_trace.py
+index 469bd39..fccb5df 100644
+--- a/src-tauri/src/python_trace.py
++++ b/src-tauri/src/python_trace.py
+@@ -5,0 +6,2 @@ import traceback
++import types
++from collections import deque
+@@ -9,0 +12,4 @@ LIMIT = min(max(int(sys.argv[3]), 1), 500)
++BREAKPOINTS = json.loads(sys.argv[4]) if len(sys.argv) > 4 else []
++MAX_NODES_PER_SNAPSHOT = 320
++MAX_CHILDREN = 64
++MAX_DEPTH = 5
+@@ -11,0 +18 @@ last_output = 0
++breakpoints = {}
+@@ -49 +56 @@ def short_repr(value):
+-    return text[:256] + ("…" if len(text) > 256 else "")
++    return text[:160] + ("…" if len(text) > 160 else "")
+@@ -52 +59 @@ def short_repr(value):
+-def variable(name, value, depth=2, seen=None):
++def variable(name, value, depth=MAX_DEPTH, seen=None, budget=None):
+@@ -54,0 +62,3 @@ def variable(name, value, depth=2, seen=None):
++    if budget is None:
++        budget = [MAX_NODES_PER_SNAPSHOT]
++    budget[0] -= 1
+@@ -56 +66,10 @@ def variable(name, value, depth=2, seen=None):
+-    if depth == 0 or id(value) in seen:
++    value_type = type(value)
++    is_sequence_container = value_type in (list, tuple, deque)
++    is_collection_container = is_sequence_container or value_type in (dict, set)
++    is_user_object = not isinstance(value, (types.ModuleType, types.FunctionType, type)) and hasattr(value, "__dict__")
++    trackable = is_collection_container or is_user_object
++    identity = id(value)
++    if trackable:
++        result["objectId"] = str(identity)
++    if trackable and identity in seen:
++        result["referenceTo"] = str(identity)
+@@ -58,3 +77,15 @@ def variable(name, value, depth=2, seen=None):
+-    seen = seen | {id(value)}
+-    if isinstance(value, (list, tuple)):
+-        entries = [(f"[{index}]", item) for index, item in enumerate(value[:64])]
++    if depth == 0 or budget[0] <= 0:
++        try:
++            has_children = bool(len(value)) if is_collection_container else bool(vars(value)) if is_user_object else False
++        except Exception:
++            has_children = False
++        if has_children:
++            result["childrenTruncated"] = True
++        return result
++    if trackable:
++        seen.add(identity)
++    omitted = 0
++    if is_sequence_container:
++        count = min(len(value), MAX_CHILDREN)
++        entries = [(f"[{index}]", value[index]) for index in range(count)]
++        omitted = len(value) - count
+@@ -62,2 +93,8 @@ def variable(name, value, depth=2, seen=None):
+-        entries = [(short_repr(key), item) for key, item in list(value.items())[:64]]
+-    elif hasattr(value, "__dict__"):
++        from itertools import islice
++        entries = [(short_repr(key), item) for key, item in islice(value.items(), MAX_CHILDREN)]
++        omitted = max(0, len(value) - len(entries))
++    elif value_type is set:
++        from itertools import islice
++        entries = [(f"[{index}]", item) for index, item in enumerate(islice(value, MAX_CHILDREN))]
++        omitted = max(0, len(value) - len(entries))
++    elif is_user_object:
+@@ -65 +102,3 @@ def variable(name, value, depth=2, seen=None):
+-            entries = [(str(key), item) for key, item in list(vars(value).items())[:64]]
++            fields = vars(value)
++            entries = list(fields.items())[:MAX_CHILDREN]
++            omitted = max(0, len(fields) - len(entries))
+@@ -71 +110,10 @@ def variable(name, value, depth=2, seen=None):
+-        result["children"] = [variable(key, item, depth - 1, seen) for key, item in entries]
++        children = []
++        for key, item in entries:
++            if budget[0] <= 0:
++                omitted += len(entries) - len(children)
++                break
++            children.append(variable(key, item, depth - 1, seen, budget))
++        result["children"] = children
++    if omitted:
++        result["childrenTruncated"] = True
++        result["childrenOmitted"] = omitted
+@@ -100,0 +149,8 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
++        if breakpoints and frame.f_lineno not in breakpoints:
++            return on_trace
++        if frame.f_lineno in breakpoints and breakpoints[frame.f_lineno] is not None:
++            try:
++                if not eval(breakpoints[frame.f_lineno], frame.f_globals, frame.f_locals):
++                    return on_trace
++            except BaseException as exc:
++                raise ValueError(f"Ошибка условия точки останова в строке {frame.f_lineno}: {exc}") from exc
+@@ -102 +158,5 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
+-        for name, value in list(frame.f_locals.items())[:128]:
++        budget = [MAX_NODES_PER_SNAPSHOT]
++        seen = set()
++        local_values = list(frame.f_locals.items())
++        variables_truncated = len(local_values) > 128
++        for name, value in local_values[:128]:
+@@ -104,3 +164,6 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
+-                locals_view.append(variable(name, value))
+-        emit({"status": "stopped", "reason": "line", "frames": frames_for(frame),
+-              "variables": locals_view, "output": output.delta()})
++                if budget[0] <= 0:
++                    variables_truncated = True
++                    break
++                locals_view.append(variable(name, value, seen=seen, budget=budget))
++        emit({"status": "stopped", "reason": "breakpoint" if breakpoints else "line", "frames": frames_for(frame),
++              "variables": locals_view, "variablesTruncated": variables_truncated, "output": output.delta()})
+@@ -110,0 +174,12 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
++        for breakpoint in BREAKPOINTS:
++            if not breakpoint.get("enabled", True):
++                continue
++            line = int(breakpoint.get("line", 0))
++            if line < 1:
++                continue
++            condition = breakpoint.get("condition", "").strip()
++            try:
++                compiled = compile(condition, f"<breakpoint line {line}>", "eval") if condition else None
++            except SyntaxError as exc:
++                raise ValueError(f"Условие точки останова в строке {line}: {exc.msg}") from exc
++            breakpoints[line] = compiled
+diff --git a/src-tauri/src/python_trace.rs b/src-tauri/src/python_trace.rs
+index 10dff41..43a2e1c 100644
+--- a/src-tauri/src/python_trace.rs
++++ b/src-tauri/src/python_trace.rs
+@@ -54 +54,5 @@ impl Drop for WorkDir {
+-pub fn capture(source: String, requested_steps: u32) -> Result<Value, String> {
++pub fn capture(
++    source: String,
++    requested_steps: u32,
++    breakpoints: Vec<Value>,
++) -> Result<Value, String> {
+@@ -79,0 +84 @@ pub fn capture(source: String, requested_steps: u32) -> Result<Value, String> {
++        .arg(serde_json::to_string(&breakpoints).map_err(|e| e.to_string())?)
+@@ -126,0 +132 @@ mod tests {
++            vec![],
+@@ -148 +154 @@ mod tests {
+-        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10).unwrap();
++        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10, vec![]).unwrap();
+@@ -167,0 +174 @@ mod tests {
++            vec![],
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index 62b5d4a..bd1a24f 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -4 +4 @@
+-  "version": "0.1.0-alpha.2",
++  "version": "0.1.0-alpha.3",
+diff --git a/src/App.tsx b/src/App.tsx
+index 633f9a5..785aad3 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -7 +7 @@ import { create } from 'zustand';
+-import { appendSnapshot, changedNames, isSequence, type Snapshot, type Variable } from './trace';
++import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
+@@ -15 +15 @@ type State = {
+-  source: string; language: 'python' | 'cpp'; sources: Record<'python' | 'cpp', string>; line: number; adapter: string; current: Snapshot | null; history: Snapshot[];
++  source: string; language: 'python' | 'cpp'; sources: Record<'python' | 'cpp', string>; breakpoints: Record<'python' | 'cpp', Breakpoint[]>; adapter: string; current: Snapshot | null; history: Snapshot[];
+@@ -17 +17 @@ type State = {
+-  setSource: (source: string) => void; setLanguage: (language: 'python' | 'cpp') => void; setLine: (line: number) => void; setAdapter: (adapter: string) => void;
++  setSource: (source: string) => void; setLanguage: (language: 'python' | 'cpp') => void; toggleBreakpoint: (line: number) => void; updateBreakpoint: (line: number, patch: Partial<Breakpoint>) => void; removeBreakpoint: (line: number) => void; verifyBreakpoints: (verified: Snapshot['breakpoints']) => void; setAdapter: (adapter: string) => void;
+@@ -20,0 +21,17 @@ type State = {
++type Breakpoint = { line: number; condition: string; enabled: boolean; verified?: boolean; verificationMessage?: string };
++function remapBreakpointsForEdit(previous: string, next: string, breakpoints: Breakpoint[]): Breakpoint[] {
++  const before = previous.split('\n');
++  const after = next.split('\n');
++  if (before.length === after.length) return breakpoints;
++  let prefix = 0;
++  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
++  let suffix = 0;
++  while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - 1 - suffix] === after[after.length - 1 - suffix]) suffix++;
++  const oldChangedEnd = before.length - suffix;
++  const delta = after.length - before.length;
++  return breakpoints.flatMap((breakpoint) => {
++    if (breakpoint.line <= prefix) return [breakpoint];
++    if (breakpoint.line > oldChangedEnd) return [{ ...breakpoint, line: breakpoint.line + delta }];
++    return [];
++  }).sort((a, b) => a.line - b.line);
++}
+@@ -25,4 +42,8 @@ const useApp = create<State>((set) => ({
+-  line: 5, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
+-  setSource: (source) => set((state) => ({ source, sources: { ...state.sources, [state.language]: source } })),
+-  setLanguage: (language) => set((state) => ({ language, source: state.sources[language], current: null, history: [], cursor: 0, output: '', error: '', line: language === 'cpp' ? 5 : 1, adapter: 'Проверка среды…' })),
+-  setLine: (line) => set({ line }), setAdapter: (adapter) => set({ adapter }),
++  breakpoints: { python: [], cpp: [] }, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
++  setSource: (source) => set((state) => ({ source, sources: { ...state.sources, [state.language]: source }, breakpoints: { ...state.breakpoints, [state.language]: remapBreakpointsForEdit(state.source, source, state.breakpoints[state.language]) } })),
++  setLanguage: (language) => set((state) => ({ language, source: state.sources[language], current: null, history: [], cursor: 0, output: '', error: '', adapter: 'Проверка среды…' })),
++  toggleBreakpoint: (line) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].some((bp) => bp.line === line) ? state.breakpoints[state.language].filter((bp) => bp.line !== line) : [...state.breakpoints[state.language], { line, condition: '', enabled: true }].sort((a, b) => a.line - b.line) } })),
++  updateBreakpoint: (line, patch) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].map((bp) => bp.line === line ? { ...bp, ...patch, verified: undefined, verificationMessage: undefined } : bp) } })),
++  removeBreakpoint: (line) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].filter((bp) => bp.line !== line) } })),
++  verifyBreakpoints: (verified) => set((state) => ({ breakpoints: { ...state.breakpoints, cpp: state.breakpoints.cpp.map((bp) => { const result = verified?.find((item) => item.line === bp.line); return result ? { ...bp, verified: result.verified, verificationMessage: result.message } : { ...bp, verified: undefined, verificationMessage: undefined }; }) } })),
++  setAdapter: (adapter) => set({ adapter }),
+@@ -44,10 +65,20 @@ function VariableView({ variable, changed, depth = 0 }: { variable: Variable; ch
+-    {sequence && <div className="sequence">{children.map((child) => {
+-      const numeric = Number(child.value);
+-      const numericValues = children.map((item) => Number(item.value)).filter(Number.isFinite);
+-      const max = Math.max(1, ...numericValues.map(Math.abs));
+-      return <div className="sequence-item" key={child.name}>
+-        <div className="bar-track"><div className={`bar ${numeric < 0 ? 'negative' : ''}`} style={{ height: Number.isFinite(numeric) ? `${Math.max(14, Math.round(Math.abs(numeric) / max * 74))}%` : '16%' }}/></div>
+-        <code>{child.value}</code><small>{child.name}</small>
+-      </div>;
+-    })}</div>}
+-    {!sequence && children.length > 0 && depth < 3 && <div className="children">{children.map((child) => <VariableView key={child.name} variable={child} changed={false} depth={depth + 1}/>)}</div>}
++    {sequence && <div className="sequence-summary">{children.slice(0, 12).map((child) => <code key={child.name}>{child.value}</code>)}{children.length > 12 && <small>+{children.length - 12}</small>}</div>}
++    {!sequence && children.length > 0 && depth < 5 && <div className="children">{children.map((child) => <VariableView key={child.name} variable={child} changed={false} depth={depth + 1}/>)}</div>}
++    {variable.referenceTo && <div className="truncation-note">Повторная ссылка на тот же объект в этом снимке.</div>}
++    {variable.childrenTruncated && <div className="truncation-note">Снимок ограничен{variable.childrenOmitted ? `: ещё ${variable.childrenOmitted} элементов` : ''}.</div>}
++    {!sequence && children.length > 0 && depth >= 5 && <div className="truncation-note">Вложенное содержимое свёрнуто.</div>}
++  </article>;
++}
++
++function ArrayVisualization({ variable, values, changed, positions = [] }: { variable: Variable; values: number[]; changed: Set<number>; positions?: Array<{ name: string; index: number }> }) {
++  const max = Math.max(1, ...values.map(Math.abs));
++  const signed = values.some((value) => value < 0);
++  return <article className="viz-card array-viz">
++    <div className="viz-title"><div><strong>{variable.name}</strong><span>Числовая последовательность</span></div><small>{values.length} знач.</small></div>
++    <div className="viz-bars" role="img" aria-label={`Столбчатая диаграмма ${variable.name}`}>
++      {values.map((value, index) => <div className={`viz-bar-item ${changed.has(index) ? 'touched' : ''}`} key={index}>
++        <div className={`viz-bar-track ${signed ? 'signed' : ''}`}><div className={`viz-bar ${value < 0 ? 'negative' : ''}`} style={{ height: value === 0 ? '0%' : `${Math.max(1, Math.abs(value) / max * (signed ? 48 : 100))}%` }}/></div>
++        <code>{Number.isInteger(value) ? value : value.toPrecision(3)}</code><small>{index}{positions.filter((position) => position.index === index).map((position) => <em key={position.name}>{position.name}</em>)}</small>
++      </div>)}
++    </div>
++    <div className="viz-caption">{variable.childrenTruncated ? `Снимок содержит только часть массива${variable.childrenOmitted ? `; скрыто элементов: ${variable.childrenOmitted}` : ''}. ` : ''}{positions.length > 0 ? `Возможные индексы по именам переменных: ${positions.map((position) => `${position.name}=${position.index}`).join(', ')}. ` : ''}{changed.size > 0 ? `Изменились позиции: ${[...changed].map((index) => index + 1).join(', ')}` : 'Выберите соседний шаг на шкале, чтобы сравнить изменения.'}</div>
+@@ -56,0 +88,176 @@ function VariableView({ variable, changed, depth = 0 }: { variable: Variable; ch
++function GraphVisualization({ graph, index, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>() }: { graph: InferredGraph; index: number; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string> }) {
++  const visibleNodes = graph.nodes.slice(0, 64);
++  const visibleEdges = graph.edges.filter((edge) => visibleNodes.includes(edge.from) && visibleNodes.includes(edge.to)).slice(0, 100);
++  const grid = visibleNodes.length > 16 && !graph.layout;
++  const columns = Math.ceil(Math.sqrt(visibleNodes.length));
++  let width = grid ? Math.max(460, columns * 76) : 460;
++  let height = grid ? Math.max(300, Math.ceil(visibleNodes.length / columns) * 76) : 300;
++  const centerX = width / 2;
++  const centerY = height / 2;
++  const radius = Math.max(62, Math.min(100, 34 + visibleNodes.length * 4));
++  const positions = new Map<string, { x: number; y: number }>(visibleNodes.map((node, i): [string, { x: number; y: number }] => {
++    if (grid) return [node, { x: (i % columns) * 76 + 38, y: Math.floor(i / columns) * 76 + 38 }];
++    const angle = -Math.PI / 2 + i * Math.PI * 2 / visibleNodes.length;
++    return [node, { x: centerX + radius * Math.cos(angle), y: centerY + radius * Math.sin(angle) }];
++  }));
++  if (graph.layout === 'list') {
++    width = Math.max(460, visibleNodes.length * 96 + 50);
++    const incoming = new Set(visibleEdges.map((edge) => edge.to));
++    const start = visibleNodes.find((node) => !incoming.has(node)) ?? visibleNodes[0];
++    const ordered = [start];
++    while (ordered.length < visibleNodes.length) {
++      const next = visibleEdges.find((edge) => edge.from === ordered.at(-1) && !ordered.includes(edge.to))?.to;
++      if (!next) break;
++      ordered.push(next);
++    }
++    ordered.forEach((node, i) => positions.set(node, { x: 45 + i * 96, y: 145 }));
++  } else if (graph.layout === 'tree') {
++    const incoming = new Set(visibleEdges.map((edge) => edge.to));
++    const root = visibleNodes.find((node) => !incoming.has(node)) ?? visibleNodes[0];
++    const levels = new Map<string, number>([[root, 0]]);
++    const queue = [root];
++    for (const node of queue) for (const edge of visibleEdges.filter((item) => item.from === node)) {
++      if (!levels.has(edge.to)) { levels.set(edge.to, (levels.get(node) ?? 0) + 1); queue.push(edge.to); }
++    }
++    const maxDepth = Math.max(0, ...levels.values());
++    height = Math.max(300, (maxDepth + 1) * 92 + 35);
++    for (let depth = 0; depth <= maxDepth; depth++) {
++      const row = visibleNodes.filter((node) => levels.get(node) === depth);
++      row.forEach((node, i) => positions.set(node, { x: (i + 1) * width / (row.length + 1), y: 42 + depth * 92 }));
++    }
++  }
++  const markerId = `arrow-${index}`;
++  const sourceLabel = graph.source === 'object-references' ? (graph.layout === 'tree' ? 'дерево ссылок объектов' : graph.layout === 'list' ? 'связанный список объектов' : 'ссылки между объектами') : graph.source === 'adjacency' ? 'список смежности' : graph.source === 'matrix' ? 'матрица смежности' : graph.source === 'records' ? 'связи из полей объектов' : 'список рёбер';
++  return <article className="viz-card graph-viz">
++    <div className="viz-title"><div><strong>{graph.name}</strong><span>Граф · {sourceLabel}</span></div><small>{visibleNodes.length}{visibleNodes.length < graph.nodes.length ? `/${graph.nodes.length}` : ''} вершин · {visibleEdges.length}{visibleEdges.length < graph.edges.length ? `/${graph.edges.length}` : ''} рёбер</small></div>
++    <div className="graph-scroll"><svg className="graph-canvas" style={{ minWidth: width }} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Граф ${graph.name}`}>
++      <defs><marker id={markerId} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#78badf"/></marker></defs>
++      {visibleEdges.map((edge, edgeIndex) => {
++        const from = positions.get(edge.from)!;
++        const to = positions.get(edge.to)!;
++        const distance = Math.hypot(to.x - from.x, to.y - from.y) || 1;
++        const padding = graph.directed ? 22 : 19;
++        const startX = from.x + (to.x - from.x) / distance * padding;
++        const startY = from.y + (to.y - from.y) / distance * padding;
++        const endX = to.x - (to.x - from.x) / distance * padding;
++        const endY = to.y - (to.y - from.y) / distance * padding;
++        const middleX = (from.x + to.x) / 2;
++        const middleY = (from.y + to.y) / 2;
++        const isChanged = changedEdges.has(JSON.stringify([edge.from, edge.to, edge.weight ?? '']));
++        return <g key={`${edge.from}-${edge.to}-${edgeIndex}`}>
++          {edge.from === edge.to
++            ? <path className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${from.x - 8} ${from.y - 17} C ${from.x - 42} ${from.y - 60}, ${from.x + 42} ${from.y - 60}, ${from.x + 8} ${from.y - 17}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
++            : <line className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>}
++          {edge.weight !== undefined && <text className="graph-weight" x={middleX} y={middleY - 5}>{edge.weight}</text>}
++        </g>;
++      })}
++      {visibleNodes.map((node) => {
++        const point = positions.get(node)!;
++        return <g key={node} className={`graph-node ${matchingNodes.has(node) ? 'graph-node-matched' : ''}`}>
++          <circle cx={point.x} cy={point.y} r="19"/>
++          <text x={point.x} y={point.y + 4}>{node.length > 13 ? `${node.slice(0, 12)}…` : node}</text>
++          {nodeDetails.has(node) && <text className="graph-node-detail" x={point.x} y={point.y + 33}>{nodeDetails.get(node)}</text>}
++        </g>;
++      })}
++    </svg></div>
++    <div className="viz-caption">{graph.truncated || visibleNodes.length < graph.nodes.length || visibleEdges.length < graph.edges.length ? 'Показана ограниченная часть графа из-за лимита снимка или масштаба. ' : ''}{changedEdges.size > 0 ? 'Новые рёбра на этом шаге выделены. ' : ''}{matchedBy.length > 0 ? `Совпадающие вершины взяты из ${matchedBy.join(', ')}; имена переменных — только подсказка. ` : ''}{nodeDetails.size > 0 ? 'Числа на узлах скопированы из словарей расстояний. ' : ''}Схема выведена из реальных значений снимка; структура может иметь другой смысл.</div>
++  </article>;
++}
++
++function MatrixVisualization({ variable, values, changed = new Set<string>() }: { variable: Variable; values: number[][]; changed?: Set<string> }) {
++  const columns = values[0]?.length ?? 0;
++  return <article className="viz-card matrix-viz">
++    <div className="viz-title"><div><strong>{variable.name}</strong><span>Числовая матрица</span></div><small>{values.length} × {columns}</small></div>
++    <div className="matrix-scroll"><table><tbody>{values.map((row, i) => <tr key={i}><th>{i}</th>{row.map((value, j) => <td className={`${value ? 'matrix-active' : ''} ${changed.has(`${i}:${j}`) ? 'matrix-changed' : ''}`} key={j}>{value}</td>)}</tr>)}</tbody></table></div>
++    <div className="viz-caption">Показаны исходные числовые значения; изменившиеся ячейки подсвечены. Квадратную бинарную матрицу можно также читать как граф смежности.</div>
++  </article>;
++}
++
++function CategoricalVisualization({ variable, values, changed }: { variable: Variable; values: string[]; changed: Set<number> }) {
++  return <article className="viz-card categorical-viz"><div className="viz-title"><div><strong>{variable.name}</strong><span>Элементы последовательности</span></div><small>{values.length} шт.</small></div>
++    <div className="category-list">{values.slice(0, 64).map((value, index) => <span className={changed.has(index) ? 'category-changed' : ''} key={index}><small>{index}</small>{value}</span>)}</div>
++    <div className="viz-caption">Порядок и подписи взяты из текущего снимка исполнения.{variable.childrenTruncated ? ' Показана только захваченная часть.' : ''}</div>
++  </article>;
++}
++
++function MappingVisualization({ variable, entries }: { variable: Variable; entries: Array<[string, string]> }) {
++  return <article className="viz-card mapping-viz"><div className="viz-title"><div><strong>{variable.name}</strong><span>Ключи и значения словаря</span></div><small>{entries.length} пар</small></div>
++    <div className="mapping-list">{entries.slice(0, 48).map(([key, value]) => <div key={key}><code>{key}</code><span>→</span><code>{value}</code></div>)}</div>
++    <div className="viz-caption">Содержимое показано как пары словаря, без предположений об алгоритмической роли.{variable.childrenTruncated ? ` Снимок ограничен${variable.childrenOmitted ? `; скрыто пар: ${variable.childrenOmitted}` : ''}.` : ''}</div>
++  </article>;
++}
++
++function HeapVisualization({ variable, values }: { variable: Variable; values: number[] }) {
++  const shown = values.slice(0, 31);
++  const depth = Math.ceil(Math.log2(shown.length + 1));
++  const width = Math.max(460, 2 ** Math.max(0, depth - 1) * 64);
++  const height = Math.max(180, depth * 76);
++  const point = (index: number) => {
++    const level = Math.floor(Math.log2(index + 1));
++    const slot = index - (2 ** level - 1);
++    const count = 2 ** level;
++    return { x: (slot + 0.5) * width / count, y: 36 + level * 70 };
++  };
++  return <article className="viz-card heap-viz"><div className="viz-title"><div><strong>{variable.name}</strong><span>Массив в форме двоичного дерева</span></div><small>{values.length} знач.</small></div>
++    <div className="heap-scroll"><svg className="heap-canvas" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Дерево по индексам массива ${variable.name}`}>
++      {shown.map((_, index) => index > 0 && <line className="heap-edge" key={`edge-${index}`} x1={point(Math.floor((index - 1) / 2)).x} y1={point(Math.floor((index - 1) / 2)).y + 17} x2={point(index).x} y2={point(index).y - 17}/>)}
++      {shown.map((value, index) => <g className="heap-node" key={index}><circle cx={point(index).x} cy={point(index).y} r="16"/><text x={point(index).x} y={point(index).y + 4}>{value}</text><text className="heap-index" x={point(index).x} y={point(index).y + 29}>[{index}]</text></g>)}
++    </svg></div><div className="viz-caption">Положение дочерних узлов соответствует индексам 2i+1 и 2i+2. Имя переменной похоже на дерево или кучу; это отображение структуры массива, а не проверка свойства кучи.{values.length > shown.length ? ` Показаны первые ${shown.length} значений.` : ''}{variable.childrenTruncated ? ' В снимке захвачена только часть массива.' : ''}</div>
++  </article>;
++}
++
++function CallTreeBranch({ node }: { node: CallTreeNode }) {
++  return <li><div><strong>{node.name}</strong><span>строка {node.line} · {node.steps} шагов</span></div>{node.children.length > 0 && <ul>{node.children.map((child) => <CallTreeBranch key={child.id} node={child}/>)}</ul>}</li>;
++}
++
++function CallTreeVisualization({ history }: { history: Snapshot[] }) {
++  const roots = callTree(history);
++  if (roots.length === 0) return null;
++  return <><h2>КАРТА ВЫЗОВОВ</h2><section className="call-tree-card"><ul>{roots.map((root) => <CallTreeBranch key={root.id} node={root}/>)}</ul><p>Дерево построено по стеку вызовов в записанных строковых событиях.</p></section></>;
++}
++
++function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; previous: Snapshot | undefined }) {
++  const candidates = visualizationCandidates(snapshot);
++  const indexNames = /^(i|j|k|left|right|low|high|mid|lo|hi|start|end|pivot_index)$/i;
++  const positions = (snapshot?.variables ?? []).flatMap((variable) => {
++    if (!indexNames.test(variable.name) || variable.children?.length) return [];
++    const index = Number(variable.value);
++    return Number.isInteger(index) ? [{ name: variable.name, index }] : [];
++  });
++  const visualizations = candidates.flatMap(({ variable, path, graph, matrix, sequence, categories, mapping, heap }, index) => {
++    const name = path.join(' › ');
++    const graphMatchNames = new Set(['visited', 'seen', 'path', 'frontier', 'queue', 'stack', 'current', 'node', 'vertex', 'target', 'start', 'goal', 'neighbor', 'neighbour', 'source', 'destination', 'u', 'v']);
++    const matchingValues = graph ? (snapshot?.variables ?? []).flatMap((item) => {
++      const itemName = item.name.replace(/^['"]|['"]$/g, '').toLowerCase();
++      if (!graphMatchNames.has(itemName)) return [];
++      const values = [displayScalar(item), ...(item.children ?? []).map(displayScalar)].filter((value): value is string => value !== undefined);
++      return values.map((value) => ({ value, name: item.name }));
++    }) : [];
++    const matchingNodes = new Set(matchingValues.filter((item) => graph?.nodes.includes(item.value)).map((item) => item.value));
++    const matchedBy = [...new Set(matchingValues.filter((item) => matchingNodes.has(item.value)).map((item) => item.name))];
++    const nodeDetails = new Map<string, string>();
++    if (graph) for (const item of snapshot?.variables ?? []) {
++      if (!/^(dist|distance|distances|cost|costs)$/i.test(item.name) || (item.type ?? '').toLowerCase() !== 'dict') continue;
++      for (const entry of item.children ?? []) {
++        const node = displayScalar({ ...entry, value: entry.name, children: undefined });
++        const value = displayScalar(entry);
++        if (node !== undefined && value !== undefined && graph.nodes.includes(node)) nodeDetails.set(node, `${item.name}: ${value}`);
++      }
++    }
++    return [
++      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={matchedBy} nodeDetails={nodeDetails}/> ,
++      matrix && <MatrixVisualization key={`matrix-${name}`} variable={{ ...variable, name }} values={matrix} changed={changedMatrixCells(previous, snapshot!, path)}/> ,
++      sequence && <ArrayVisualization key={`array-${name}`} variable={{ ...variable, name }} values={sequence} changed={changedSequenceIndices(previous, snapshot!, path)} positions={positions.filter((position) => position.index >= 0 && position.index < sequence.length)}/> ,
++      heap && <HeapVisualization key={`heap-${name}`} variable={{ ...variable, name }} values={heap}/> ,
++      categories && <CategoricalVisualization key={`categories-${name}`} variable={{ ...variable, name }} values={categories} changed={changedCollectionIndices(previous, snapshot!, path)}/> ,
++      mapping && <MappingVisualization key={`mapping-${name}`} variable={{ ...variable, name }} entries={mapping}/> ,
++    ].filter(Boolean);
++  });
++  return <section className="visualizations">
++    <h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2>
++    <div className="visualization-grid">
++      {visualizations.length > 0 ? visualizations : <p className="viz-empty">Сейчас нет знакомых последовательностей или графовых структур. Все значения по-прежнему доступны в инспекторе ниже.</p>}
++    </div>
++  </section>;
++}
++
+@@ -67,0 +275 @@ function App() {
++  const breakpoints = state.breakpoints[state.language];
+@@ -86 +294 @@ function App() {
+-    const decoration = editor.createDecorationsCollection([{ range: new monaco.Range(state.line, 1, state.line, 1), options: { isWholeLine: true, glyphMarginClassName: 'breakpoint-glyph' } }]);
++    const decoration = editor.createDecorationsCollection(breakpoints.map((bp) => ({ range: new monaco.Range(bp.line, 1, bp.line, 1), options: { glyphMarginClassName: bp.enabled ? (bp.condition.trim() ? 'breakpoint-glyph breakpoint-glyph-conditional' : 'breakpoint-glyph') : 'breakpoint-glyph-disabled', glyphMarginHoverMessage: { value: `Точка останова${bp.condition ? ` · условие: \`${bp.condition}\`` : ''}${bp.enabled ? '' : ' · выключена'}` } } })));
+@@ -88 +296 @@ function App() {
+-  }, [editor, state.line]);
++  }, [editor, breakpoints]);
+@@ -101 +309 @@ function App() {
+-        const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300 });
++        const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300, breakpoints });
+@@ -102,0 +311 @@ function App() {
++        if (trace.snapshots.at(-1)?.error) state.setError(trace.snapshots.at(-1)!.error!);
+@@ -104 +313,3 @@ function App() {
+-        state.setResult(await invoke<Snapshot>('start_debug', { source: state.source, line: state.line }));
++        const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, breakpoints });
++        state.verifyBreakpoints(snapshot.breakpoints);
++        state.setResult(snapshot);
+@@ -140 +350,0 @@ function App() {
+-        <label>Строка старта <input type="number" min="1" value={state.line} onChange={(e) => state.setLine(Math.max(1, Number(e.target.value) || 1))}/></label>
+@@ -142,0 +353 @@ function App() {
++    <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language === 'cpp' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
+@@ -144,5 +355,7 @@ function App() {
+-      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : 'main.cpp · C++'}</span></div><Editor height="100%" language={state.language === 'python' ? 'python' : 'cpp'} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if (event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS && event.target.position) state.setLine(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
+-      <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `строка ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
+-        <div className="visual-content"><div className="visual-intro">Переменные и структуры из реального запуска. Изменения между записанными шагами подсвечены.</div>
+-          {viewed?.variables?.length ? <div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
+-          <h2>СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
++      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : 'main.cpp · C++'}</span></div><Editor height="100%" language={state.language === 'python' ? 'python' : 'cpp'} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
++      <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
++        <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
++          {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
++          {viewed?.variables?.length ? <><Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/><h2>ЗНАЧЕНИЯ И СТРУКТУРЫ</h2><div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div></> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
++          {state.language === 'python' && <CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/>}
++          <h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
+@@ -151 +364 @@ function App() {
+-    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Шаги записаны из реального запуска Python.' : 'Назад показывает сохранённый снимок; сам процесс остаётся на последнем шаге.'}</small></section>
++    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Перед каждой подсвеченной строкой записан снимок реального состояния Python.' : 'Снимки сделаны на остановках GDB до выполнения отмеченной строки; назад показывает сохранённое состояние.'}</small></section>
+diff --git a/src/style.css b/src/style.css
+index 0e96254..16cccef 100644
+--- a/src/style.css
++++ b/src/style.css
+@@ -2,2 +2,9 @@
+-.timeline .speed{display:flex;align-items:center;gap:6px;color:#9eb8c9;font-size:11px;white-space:nowrap}.timeline select{background:#263a50;color:#dce9f4;border:1px solid #405168;border-radius:4px;padding:5px}
+-.toolbar label:first-child{margin-left:0}.toolbar select{background:#101b28;border:1px solid #405168;color:#e3edf6;padding:5px;border-radius:3px;font:inherit}
++.timeline .speed{display:flex;align-items:center;gap:6px;color:#9eb8c9;font-size:11px;white-space:nowrap}.timeline select{background-color:#263a50;color:#e3edf5;border:1px solid #52677e;border-radius:5px;padding:6px 28px 6px 9px}
++.toolbar label:first-child{margin-left:0}.toolbar select,.timeline select{appearance:none!important;-webkit-appearance:none!important;color-scheme:dark;background-image:linear-gradient(45deg,transparent 50%,#b8cbd8 50%),linear-gradient(135deg,#b8cbd8 50%,transparent 50%);background-position:calc(100% - 13px) 50%,calc(100% - 8px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;font:inherit}.toolbar select{background-color:#101b28!important;border:1px solid #52677e!important;color:#e3edf5!important;padding:7px 28px 7px 10px!important;border-radius:5px!important}.timeline select{background-color:#263a50!important;color:#e3edf5!important;border-color:#52677e!important}.toolbar select option,.timeline select option{background:#162433;color:#e3edf5}
++
++.visualizations{margin:18px 0 28px}.visualizations>h2,.visual-content>h2{color:#9fb5c3;font-size:11px;letter-spacing:.1em;margin:0 0 10px}.visualization-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px}.viz-card{min-width:0;overflow:hidden;border:1px solid #314b5d;border-radius:10px;background:linear-gradient(145deg,#1d3040,#172430);box-shadow:0 7px 22px #07111b66}.viz-title{min-height:54px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px;border-bottom:1px solid #344b5a}.viz-title>div{display:flex;flex-direction:column;gap:4px;min-width:0}.viz-title strong{color:#e2eef6;font-size:13px;overflow:hidden;text-overflow:ellipsis}.viz-title span,.viz-title small{color:#87a4b8;font-size:10px}.viz-title small{text-align:right;white-space:nowrap}.viz-bars{height:172px;display:flex;align-items:flex-end;gap:5px;overflow-x:auto;padding:20px 14px 8px;background:radial-gradient(ellipse at 50% 100%,#1d465b66,transparent 70%)}.viz-bar-item{flex:1 0 22px;max-width:48px;min-width:22px;display:flex;flex-direction:column;align-items:center;gap:5px}.viz-bar-track{height:118px;width:100%;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid #466477}.viz-bar{width:min(28px,82%);min-height:3px;border-radius:5px 5px 1px 1px;background:linear-gradient(180deg,#8fe1dc,#3d9db3 65%,#277089);box-shadow:0 0 13px #51b6c366;transition:height .2s ease,filter .2s ease}.viz-bar.negative{background:linear-gradient(180deg,#ffd08a,#d48067);align-self:flex-start;border-radius:1px 1px 5px 5px}.viz-bar-item.touched .viz-bar{background:linear-gradient(180deg,#fbd46f,#ee9555 70%,#ce654e);filter:drop-shadow(0 0 8px #f4a35a99)}.viz-bar-item code{max-width:100%;overflow:hidden;color:#e3edf5;font-size:10px;text-overflow:ellipsis}.viz-bar-item small{color:#6e8ca0;font-size:9px}.viz-caption{padding:9px 13px 11px;color:#819caf;font-size:10px;line-height:1.5;border-top:1px solid #304554}.graph-canvas{display:block;width:100%;height:auto;max-height:300px;padding:4px 8px;background:radial-gradient(ellipse at center,#1d3948 0%,#172633 70%)}.graph-edge{stroke:#78badf;stroke-width:1.7;opacity:.72}.graph-weight{fill:#e9cf87;font-size:10px;text-anchor:middle;paint-order:stroke;stroke:#172633;stroke-width:4px;stroke-linejoin:round}.graph-node circle{fill:#225b70;stroke:#92dfdb;stroke-width:2;filter:drop-shadow(0 2px 6px #050e15aa)}.graph-node text{fill:#edf8fb;text-anchor:middle;font-size:10px;font-weight:650;pointer-events:none}.matrix-scroll{overflow:auto;padding:14px}.matrix-scroll table{border-collapse:separate;border-spacing:3px;margin:auto}.matrix-scroll th,.matrix-scroll td{min-width:27px;height:26px;text-align:center;border-radius:4px;font-size:10px}.matrix-scroll th{color:#7696aa;font-weight:500}.matrix-scroll td{color:#c8d8e2;background:#263947}.matrix-scroll td.matrix-active{color:#0d2028;background:linear-gradient(145deg,#8de0d4,#4d9eb0);font-weight:700;box-shadow:0 0 10px #57b2aa55}.viz-empty{grid-column:1/-1;color:#819caf;font-size:11px;line-height:1.5;border:1px dashed #385064;border-radius:8px;padding:14px}.sequence-summary{display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}.sequence-summary code{padding:3px 5px;border-radius:3px;color:#bcd2df;background:#12202b;font-size:10px}
++.viz-bar-track.signed{position:relative;align-items:center;border-bottom:0}.viz-bar-track.signed::after{content:"";position:absolute;left:0;right:0;top:50%;height:1px;background:#466477}.viz-bar-track.signed .viz-bar{position:absolute;bottom:50%;z-index:1}.viz-bar-track.signed .viz-bar.negative{top:50%;bottom:auto;border-radius:0 0 5px 5px}.graph-scroll{max-width:100%;max-height:420px;overflow:auto;background:radial-gradient(ellipse at center,#1d3948 0%,#172633 70%)}.graph-canvas{max-height:none!important;min-height:260px}.graph-viz{overflow:hidden}
++.graph-edge-changed{stroke:#f3b35f;stroke-width:3;opacity:1}.graph-node-matched circle{fill:#a87638;stroke:#ffe19a;stroke-width:3;filter:drop-shadow(0 0 8px #f4bc62aa)}.graph-node .graph-node-detail{fill:#ffdc91;font-size:8px;stroke:none}.viz-bar-item small em{display:block;color:#ffce70;font-style:normal;font-weight:700;font-size:9px}.matrix-scroll td.matrix-changed{outline:2px solid #f3b35f;outline-offset:1px;color:#fff4d6}.category-list{display:flex;flex-wrap:wrap;gap:7px;padding:13px}.category-list span{display:flex;flex-direction:column;gap:3px;max-width:180px;overflow:hidden;text-overflow:ellipsis;border:1px solid #3c596b;border-radius:6px;padding:6px 9px;background:#1a2c39;color:#dceaf2;font-size:11px}.category-list span small{color:#7d9bb0;font-size:9px}.category-list .category-changed{border-color:#f3b35f;box-shadow:0 0 0 1px #f3b35f55}.mapping-list{max-height:280px;overflow:auto;padding:8px 12px}.mapping-list>div{display:grid;grid-template-columns:minmax(50px,1fr) 22px minmax(50px,2fr);align-items:center;gap:7px;padding:5px;border-bottom:1px solid #314858;font-size:10px}.mapping-list code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c5d9e5}.mapping-list span{color:#79abc4;text-align:center}.heap-scroll{max-width:100%;max-height:340px;overflow:auto;padding:8px;background:#172633}.heap-canvas{display:block;width:100%;min-width:460px;height:auto;margin:auto}.heap-edge{stroke:#66899b;stroke-width:1.5}.heap-node circle{fill:#225b70;stroke:#92dfdb;stroke-width:2}.heap-node text{fill:#edf8fb;text-anchor:middle;font-size:11px}.heap-node .heap-index{fill:#84a2b3;font-size:8px}.call-tree-card{border:1px solid #314b5d;border-radius:8px;padding:12px;background:#182735}.call-tree-card ul{list-style:none;margin:0;padding-left:17px;border-left:1px solid #416176}.call-tree-card>ul{padding-left:0;border-left:0}.call-tree-card li{padding:4px 0}.call-tree-card li>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #2e4657;padding:6px 4px;font-size:11px}.call-tree-card li strong{color:#dceaf2}.call-tree-card li span,.call-tree-card p{color:#86a4b7;font-size:10px}.call-tree-card p{margin:9px 3px 0}.truncation-note{margin-top:7px;color:#dfb978;font-size:10px}
++.breakpoint-panel{flex:none;max-height:132px;overflow:auto;padding:7px 12px;background:#111c27;border-bottom:1px solid #293847}.breakpoint-heading{display:flex;align-items:center;gap:12px;color:#e1888d;font-size:10px;font-weight:700;letter-spacing:.08em}.breakpoint-heading span,.breakpoint-empty{color:#8299a9;font-size:10px;font-weight:400;letter-spacing:0}.breakpoint-empty{padding:7px 0}.breakpoint-row{display:flex;align-items:center;gap:12px;min-height:34px;padding:4px 0;border-bottom:1px solid #243544}.breakpoint-row.disabled{opacity:.55}.breakpoint-enabled{display:flex;align-items:center;gap:6px;min-width:94px;color:#e2d9d9;font-size:11px}.breakpoint-enabled input{accent-color:#e1666e}.condition-field{display:flex;align-items:center;gap:7px;flex:1;color:#8499a8;font-size:10px}.condition-field input{width:100%;min-width:100px;border:1px solid #35495a;border-radius:4px;background:#0d1721;color:#dce7f1;padding:5px 8px;font:11px ui-monospace,monospace}.condition-field input:focus{outline:1px solid #68a9c8;border-color:#68a9c8}.breakpoint-remove{border:0;background:transparent;color:#dc888b;font-size:19px;cursor:pointer;padding:0 8px}.breakpoint-glyph-disabled{background:#65717a;border-radius:50%;width:9px!important;height:9px!important;margin-left:5px;margin-top:5px;opacity:.65}.breakpoint-glyph{cursor:pointer}
++.breakpoint-verification{max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9px;color:#90b3c2}.breakpoint-verification.verified{color:#8fca9b}.breakpoint-verification.rejected{color:#e49a86}
++.breakpoint-glyph-conditional{background:#e8a34b!important;box-shadow:0 0 7px #e8a34b88}
+diff --git a/src/trace.ts b/src/trace.ts
+index 32c1a7b..ad2e0a9 100644
+--- a/src/trace.ts
++++ b/src/trace.ts
+@@ -2 +2,4 @@ export type Frame = { id: number; name: string; line: number; source?: { path?:
+-export type Variable = { name: string; value: string; type?: string; variablesReference: number; children?: Variable[] };
++export type Variable = {
++  name: string; value: string; type?: string; variablesReference: number; children?: Variable[];
++  objectId?: string; referenceTo?: string; childrenTruncated?: boolean; childrenOmitted?: number;
++};
+@@ -5 +8,2 @@ export type Snapshot = {
+-  reason?: string; frames?: Frame[]; variables?: Variable[]; output?: string;
++  reason?: string; frames?: Frame[]; variables?: Variable[]; variablesTruncated?: boolean; output?: string;
++  breakpoints?: Array<{ line: number; verified: boolean; message?: string }>;
+@@ -8,0 +13,296 @@ export type Snapshot = {
++export type Edge = { from: string; to: string; weight?: string };
++export type InferredGraph = {
++  name: string; nodes: string[]; edges: Edge[]; directed: boolean;
++  source: 'adjacency' | 'edge-list' | 'matrix' | 'records' | 'object-references';
++  layout?: 'tree' | 'list'; truncated?: boolean;
++};
++
++export function containsTruncation(variable: Variable): boolean {
++  return !!variable.childrenTruncated || !!variable.children?.some(containsTruncation);
++}
++
++export function scalarNumber(variable: Variable): number | undefined {
++  if (!variable.value.trim() || variable.children?.length) return undefined;
++  const value = Number(variable.value.trim());
++  return Number.isFinite(value) ? value : undefined;
++}
++
++export function displayScalar(variable: Variable): string | undefined {
++  if (variable.children?.length) return undefined;
++  const value = variable.value.trim();
++  if (value === 'None' || value === 'True' || value === 'False' || value === 'null' || value === 'undefined') return value;
++  if (/^(['"]).*\1$/s.test(value)) {
++    const body = value.slice(1, -1);
++    return value[0] === '"' ? (() => { try { return JSON.parse(value) as string; } catch { return body; } })() : body.replaceAll("\\'", "'").replaceAll('\\\\', '\\');
++  }
++  if (Number.isFinite(Number(value))) return value;
++  return undefined;
++}
++
++export function numericSequence(variable: Variable): number[] | undefined {
++  if (!isSequence(variable) || !variable.children?.length) return undefined;
++  const values = variable.children.map(scalarNumber);
++  return values.every((value): value is number => value !== undefined) ? values : undefined;
++}
++
++export function categoricalSequence(variable: Variable): string[] | undefined {
++  if (!isSequence(variable) || !variable.children?.length || numericSequence(variable)) return undefined;
++  const values = variable.children.map(displayScalar);
++  return values.every((value): value is string => value !== undefined) ? values : undefined;
++}
++
++export function mappingEntries(variable: Variable): Array<[string, string]> | undefined {
++  const type = (variable.type ?? '').toLowerCase();
++  if (!['dict', 'mapping', 'defaultdict', 'orderedict'].some((name) => type.includes(name))) return undefined;
++  return (variable.children ?? []).map((entry) => [entry.name, entry.children?.length ? `${entry.type ?? 'object'} (${entry.children.length})` : entry.value]);
++}
++
++export function matrixValues(variable: Variable): number[][] | undefined {
++  if (!isSequence(variable) || !variable.children?.length || variable.childrenTruncated) return undefined;
++  const rows = variable.children.map((row) => numericSequence(row));
++  if (variable.children.some((row) => row.childrenTruncated) || rows.some((row) => !row || row.length === 0) || rows.length > 48 || rows.some((row) => row!.length !== rows[0]!.length) || rows[0]!.length > 48) return undefined;
++  return rows as number[][];
++}
++
++const builtinContainers = new Set(['list', 'tuple', 'dict', 'set', 'frozenset', 'deque']);
++
++export function inferObjectGraph(variable: Variable): InferredGraph | undefined {
++  const nodes: string[] = [];
++  const labels = new Map<string, string>();
++  const edges: Edge[] = [];
++  const addNode = (id: string, label: string) => {
++    if (!labels.has(id)) { nodes.push(id); labels.set(id, label); }
++  };
++  const visit = (item: Variable, parentObject: string | undefined, path: string[]) => {
++    const type = (item.type ?? '').toLowerCase();
++    const isCustomObject = !!item.objectId && !builtinContainers.has(type) && !['str', 'int', 'float', 'bool', 'none', 'bytes'].includes(type);
++    let owner = parentObject;
++    if (isCustomObject && item.objectId) {
++      addNode(item.objectId, `${item.type} · ${path.at(-1) ?? item.name}`);
++      if (!item.referenceTo && parentObject && parentObject !== item.objectId) edges.push({ from: parentObject, to: item.objectId, weight: item.name });
++      owner = item.objectId;
++    }
++    if (item.referenceTo) {
++      addNode(item.referenceTo, `${item.type} · ссылка`);
++      if (parentObject) edges.push({ from: parentObject, to: item.referenceTo, weight: item.name });
++    }
++    for (const child of item.children ?? []) visit(child, owner, [...path, child.name]);
++  };
++  visit(variable, undefined, [variable.name]);
++  if (nodes.length < 2 || edges.length === 0) return undefined;
++
++  const incoming = new Map(nodes.map((node) => [node, 0]));
++  const adjacent = new Map(nodes.map((node) => [node, new Set<string>()]));
++  for (const edge of edges) {
++    incoming.set(edge.to, (incoming.get(edge.to) ?? 0) + 1);
++    adjacent.get(edge.from)?.add(edge.to);
++    adjacent.get(edge.to)?.add(edge.from);
++  }
++  const roots = nodes.filter((node) => incoming.get(node) === 0);
++  const reached = new Set<string>(nodes.length ? [nodes[0]] : []);
++  const queue = [...reached];
++  for (const node of queue) for (const neighbor of adjacent.get(node) ?? []) if (!reached.has(neighbor)) { reached.add(neighbor); queue.push(neighbor); }
++  const connected = reached.size === nodes.length;
++  const isList = connected && nodes.every((node) => (adjacent.get(node)?.size ?? 0) <= 2) && edges.length >= nodes.length - 1;
++  const isTree = connected && roots.length === 1 && nodes.every((node) => node === roots[0] || incoming.get(node) === 1) && edges.length === nodes.length - 1;
++  const layout = isList ? 'list' : isTree ? 'tree' : undefined;
++  const names = new Map(nodes.map((node, index) => [node, `${labels.get(node) ?? node} #${index + 1}`]));
++  return {
++    name: variable.name,
++    nodes: nodes.map((node) => names.get(node)!),
++    edges: edges.map((edge) => ({ from: names.get(edge.from)!, to: names.get(edge.to)!, weight: edge.weight })),
++    directed: true, source: 'object-references', layout, truncated: containsTruncation(variable),
++  };
++}
++
++export function inferGraph(variable: Variable): InferredGraph | undefined {
++  const nodes = new Set<string>();
++  const edges: Edge[] = [];
++  const addEdge = (from: string, to: string, weight?: string) => {
++    nodes.add(from); nodes.add(to); edges.push(weight === undefined ? { from, to } : { from, to, weight });
++  };
++  const children = variable.children ?? [];
++  const type = (variable.type ?? '').toLowerCase();
++  const isContainer = (item: Variable) => ['list', 'tuple', 'set', 'frozenset', 'array'].includes((item.type ?? '').toLowerCase()) || isSequence(item);
++  const isMapping = (item: Variable) => (item.type ?? '').toLowerCase().includes('dict') || (item.type ?? '').toLowerCase().includes('map');
++
++  // An adjacency map/dict has node keys mapped to lists of neighboring nodes.
++  if (type === 'dict' || type.includes('dict')) {
++    const adjacency = children.length > 0 && children.every((entry) => isContainer(entry) || isMapping(entry) || entry.value.trim() === '[]');
++    if (adjacency) {
++      for (const entry of children) {
++        const from = displayScalar({ ...entry, value: entry.name, children: undefined }) ?? entry.name;
++        nodes.add(from);
++        if (isMapping(entry)) {
++          for (const [neighborName, neighbor] of (entry.children ?? []).map((neighbor) => [neighbor.name, neighbor] as const)) {
++            const to = displayScalar({ ...neighbor, value: neighborName, children: undefined });
++            const weight = displayScalar(neighbor);
++            if (to !== undefined) addEdge(from, to, weight);
++          }
++          continue;
++        }
++        for (const neighbor of entry.children ?? []) {
++          const parts = neighbor.children ?? [];
++          if (parts.length >= 2 && isContainer(neighbor)) {
++            const to = displayScalar(parts[0]);
++            const weight = displayScalar(parts[1]);
++            if (to !== undefined) addEdge(from, to, weight);
++          } else {
++            const to = displayScalar(neighbor);
++            if (to !== undefined) addEdge(from, to);
++          }
++        }
++      }
++      if (nodes.size > 0) {
++        const connections = new Set(edges.map((edge) => `${edge.from}\0${edge.to}\0${edge.weight ?? ''}`));
++        const directed = edges.some((edge) => !connections.has(`${edge.to}\0${edge.from}\0${edge.weight ?? ''}`));
++        return { name: variable.name, nodes: [...nodes], edges, directed, source: 'adjacency', truncated: containsTruncation(variable) };
++      }
++    }
++  }
++
++  // A square 0/1 matrix is unambiguous enough to infer as a graph.
++  const matrix = matrixValues(variable);
++  if (matrix && matrix.length === matrix[0]?.length && matrix.every((row) => row.every((cell) => cell === 0 || cell === 1))) {
++    matrix.forEach((row, i) => row.forEach((connected, j) => { if (connected) addEdge(String(i), String(j)); }));
++    if (edges.length > 0) {
++      const directed = matrix.some((row, i) => row.some((cell, j) => cell !== matrix[j][i]));
++      return { name: variable.name, nodes: matrix.map((_, i) => String(i)), edges, directed, source: 'matrix', truncated: containsTruncation(variable) };
++    }
++  }
++
++  // A list of pairs/triples is a common user-defined edge-list representation.
++  if (isContainer(variable)) {
++    const records = children.map((item) => item.children ?? []);
++    if (records.length > 0 && records.every((parts) => parts.length >= 2 && parts.length <= 3 && parts.slice(0, 2).every((part) => displayScalar(part) !== undefined))) {
++      for (const parts of records) {
++        const from = displayScalar(parts[0])!;
++        const to = displayScalar(parts[1])!;
++        const weight = parts.length === 3 ? displayScalar(parts[2]) : undefined;
++        addEdge(from, to, weight);
++      }
++      return { name: variable.name, nodes: [...nodes], edges, directed: true, source: 'edge-list', truncated: containsTruncation(variable) };
++    }
++  }
++
++  // Lists of objects with recognizable endpoint fields can be drawn without
++  // assuming a particular edge class or algorithm.
++  const endpointNames = { from: ['from', 'source', 'u', 'start'], to: ['to', 'target', 'v', 'end'] };
++  const records = children.map((item) => item.children ?? []);
++  if (records.length > 0 && records.every((fields) => {
++    const names = fields.map((field) => field.name.replace(/^['"]|['"]$/g, '').toLowerCase());
++    return endpointNames.from.some((name) => names.includes(name)) && endpointNames.to.some((name) => names.includes(name));
++  })) {
++    for (const fields of records) {
++      const field = (names: string[]) => fields.find((item) => names.includes(item.name.replace(/^['"]|['"]$/g, '').toLowerCase()));
++      const from = displayScalar(field(endpointNames.from)!);
++      const to = displayScalar(field(endpointNames.to)!);
++      if (from !== undefined && to !== undefined) addEdge(from, to);
++    }
++    if (edges.length > 0) return { name: variable.name, nodes: [...nodes], edges, directed: true, source: 'records', truncated: containsTruncation(variable) };
++  }
++  return undefined;
++}
++
++export function variableAtPath(snapshot: Snapshot | undefined, path: string[]): Variable | undefined {
++  if (!path.length) return undefined;
++  let value = snapshot?.variables?.find((variable) => variable.name === path[0]);
++  for (const part of path.slice(1)) value = value?.children?.find((child) => child.name === part);
++  return value;
++}
++
++export function changedSequenceIndices(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<number> {
++  const before = variableAtPath(previous, path);
++  const after = variableAtPath(current, path);
++  const beforeValues = before && numericSequence(before);
++  const afterValues = after && numericSequence(after);
++  if (!afterValues || !beforeValues) return new Set();
++  return new Set(afterValues.flatMap((value, index) => beforeValues?.[index] !== value ? [index] : []));
++}
++
++export function changedCollectionIndices(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<number> {
++  const before = variableAtPath(previous, path)?.children ?? [];
++  const after = variableAtPath(current, path)?.children ?? [];
++  return new Set(after.flatMap((item, index) => {
++    const old = before[index];
++    return !old || old.value !== item.value || old.type !== item.type || old.objectId !== item.objectId || old.referenceTo !== item.referenceTo ? [index] : [];
++  }));
++}
++
++export function changedMatrixCells(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<string> {
++  const before = variableAtPath(previous, path);
++  const after = variableAtPath(current, path);
++  const oldMatrix = before && matrixValues(before);
++  const newMatrix = after && matrixValues(after);
++  if (!oldMatrix || !newMatrix) return new Set();
++  const cells = new Set<string>();
++  newMatrix.forEach((row, i) => row.forEach((value, j) => { if (oldMatrix[i]?.[j] !== value) cells.add(`${i}:${j}`); }));
++  return cells;
++}
++
++export function changedGraphEdges(previous: Snapshot | undefined, current: Snapshot, path: string[]): Set<string> {
++  const oldValue = variableAtPath(previous, path);
++  const newValue = variableAtPath(current, path);
++  const oldGraph = oldValue && (inferGraph(oldValue) ?? inferObjectGraph(oldValue));
++  const newGraph = newValue && (inferGraph(newValue) ?? inferObjectGraph(newValue));
++  if (!newGraph) return new Set();
++  const key = (edge: Edge) => JSON.stringify([edge.from, edge.to, edge.weight ?? '']);
++  const oldEdges = new Set((oldGraph?.edges ?? []).map(key));
++  return new Set(newGraph.edges.filter((edge) => !oldEdges.has(key(edge))).map(key));
++}
++
++export type VisualizationCandidate = {
++  variable: Variable; path: string[]; graph?: InferredGraph; matrix?: number[][]; sequence?: number[];
++  categories?: string[]; mapping?: Array<[string, string]>; heap?: number[];
++};
++
++export function visualizationCandidates(snapshot: Snapshot | null): VisualizationCandidate[] {
++  const result: VisualizationCandidate[] = [];
++  const visit = (variable: Variable, path: string[]) => {
++    if (result.length >= 16) return;
++    const graph = inferGraph(variable);
++    const objectGraph = graph ? undefined : inferObjectGraph(variable);
++    const matrix = matrixValues(variable);
++    const sequence = graph || objectGraph || matrix ? undefined : numericSequence(variable);
++    const categories = graph || objectGraph || matrix || sequence ? undefined : categoricalSequence(variable);
++    const mapping = graph || objectGraph || matrix || sequence || categories ? undefined : mappingEntries(variable);
++    const heap = sequence && /heap|tree/i.test(variable.name) ? sequence : undefined;
++    if (graph || objectGraph || matrix || sequence || categories || mapping) {
++      result.push({ variable, path, graph: graph ?? objectGraph, matrix, sequence, categories, mapping, heap });
++      return;
++    }
++    for (const child of variable.children ?? []) visit(child, [...path, child.name]);
++  };
++  for (const variable of snapshot?.variables ?? []) visit(variable, [variable.name]);
++  return result;
++}
++
++export type CallTreeNode = { id: string; name: string; line: number; steps: number; children: CallTreeNode[] };
++
++export function callTree(history: Snapshot[]): CallTreeNode[] {
++  const roots: CallTreeNode[] = [];
++  let priorFrames: Frame[] = [];
++  let priorNodes: CallTreeNode[] = [];
++  let occurrence = 0;
++  for (const snapshot of history) {
++    const frames = [...(snapshot.frames ?? [])].reverse();
++    let shared = 0;
++    while (shared < priorFrames.length && shared < frames.length && priorFrames[shared].id === frames[shared].id) shared++;
++    const nodes = priorNodes.slice(0, shared);
++    let siblings = shared ? nodes[shared - 1].children : roots;
++    for (const frame of frames.slice(shared)) {
++      const node: CallTreeNode = { id: `call-${occurrence++}`, name: frame.name, line: frame.line, steps: 0, children: [] };
++      siblings.push(node);
++      nodes.push(node);
++      siblings = node.children;
++    }
++    frames.forEach((frame, index) => {
++      const node = nodes[index];
++      if (node) { node.steps++; node.line = frame.line; }
++    });
++    priorFrames = frames;
++    priorNodes = nodes;
++  }
++  return roots;
++}
++

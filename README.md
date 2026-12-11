@@ -2,9 +2,15 @@
 
 An offline desktop visualizer for real Python execution. It records source lines, variables, structures, calls and program output so you can replay execution on a timeline. C++ support is available on Linux; the Windows build currently supports Python only.
 
+Recorded numeric arrays are shown as bars with changed-cell and likely index-variable hints; numeric matrices, categorical sequences and dictionaries have dedicated views. Common adjacency maps, edge lists, endpoint records and references between Python objects are shown as graphs. Object references can form tree or linked-list layouts, heap-like arrays can be shown by their array indices, and recorded function frames form a call tree. Graph values may highlight matching traversal variables and distances. These are labeled heuristics based on captured values and names; they do not prove algorithm intent. The regular inspector remains available, and truncated snapshots are marked.
+
 ## Run on Linux
 
 Requires Rust, GTK/WebKit2GTK 4.1, Node.js and Python 3. Run `npm ci` once, then `npm run dev`. The app uses bundled frontend assets and does not start a local web server.
+
+## Точки останова
+
+Щёлкните в поле слева от номера строки, чтобы добавить или убрать точку останова. В панели под кнопками запуска можно задать условие, выключить или удалить её; условие оставьте пустым для обычной остановки. Поддерживаются несколько точек останова на разных строках. Python принимает выражения Python (например, `index == 5`), C++ — выражения GDB (например, `i == 5`). C++ останавливается отладчиком на этих строках. Python работает офлайн и записывает снимки только в совпавших точках, после чего их можно просмотреть на шкале истории; процесс не приостанавливается вживую.
 
 ## Download a release
 
@@ -20,6 +26,25 @@ npm run tauri -- build --bundles deb,appimage
 ```
 
 The AppImage and `.deb` files are written under `target/release/bundle/`.
+
+## Arch Linux
+
+An Arch `PKGBUILD` is provided under `packaging/arch/`. Build and install it with:
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+The package uses system GTK/WebKit and Python dependencies. `clang` and `gdb` are optional for C++ execution; Python 3 is required for Python programs.
+
+If the language selector looks pale or unreadable, update to the latest Arch package. To enable C++ mode, install its optional tools:
+
+```bash
+sudo pacman -S clang gdb
+```
+
+Those are substantial system packages, so algo-view does not force-install them for Python users. The current Windows build supports Python only; installing Clang/GDB there does not add C++ support.
 
 ## Build the Windows installer
 
