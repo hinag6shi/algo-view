@@ -1,39 +1,42 @@
 # Local secrets and settings
-.env
-.env.*
+/.env
+/.env.*
 !.env.example
-.local/
+/.local/
 
 # Local project notes; do not publish them with the app source
 /docs/
 /AGENTS.md
 
 # Node and frontend output
-node_modules/
-dist/
-dist-ssr/
+/node_modules/
+/dist/
+/dist-ssr/
 *.tsbuildinfo
-.vite/
-coverage/
+/.vite/
+/coverage/
 
 # Rust and desktop build output
-target/
-src-tauri/target/
-build/
-release/
+/target/
+/build/
+/release/
 
 # Temporary files and logs
-.tmp/
-.temp/
-tmp/
-temp/
+/.tmp/
+/.temp/
+/tmp/
+/temp/
 *.tmp
 *.temp
-*.log
+/*.log
+
+# Python runtime/cache output
+__pycache__/
+*.py[cod]
+.pytest_cache/
 
 # Editors and operating systems
 .idea/
-.vscode/
 *.swp
 *.swo
 *.bak
