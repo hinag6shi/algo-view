@@ -51,7 +51,11 @@ impl Drop for WorkDir {
     }
 }
 
-pub fn capture(source: String, requested_steps: u32) -> Result<Value, String> {
+pub fn capture(
+    source: String,
+    requested_steps: u32,
+    breakpoints: Vec<Value>,
+) -> Result<Value, String> {
     if source.len() > 1024 * 1024 {
         return Err("Source file exceeds 1 MiB".into());
     }
@@ -77,6 +81,7 @@ pub fn capture(source: String, requested_steps: u32) -> Result<Value, String> {
         .arg(&source_path)
         .arg(&trace_path)
         .arg(steps.to_string())
+        .arg(serde_json::to_string(&breakpoints).map_err(|e| e.to_string())?)
         .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -124,6 +129,7 @@ mod tests {
         let result = capture(
             "values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n".into(),
             100,
+            vec![],
         )
         .unwrap();
         let snapshots = result["snapshots"].as_array().unwrap();
@@ -145,7 +151,7 @@ mod tests {
 
     #[test]
     fn bounds_infinite_loop_by_step_count() {
-        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10).unwrap();
+        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10, vec![]).unwrap();
         let snapshots = result["snapshots"].as_array().unwrap();
         assert_eq!(
             snapshots
@@ -165,6 +171,7 @@ mod tests {
         let result = capture(
             "def double(value):\n    result = value * 2\n    return result\n\nanswer = double(7)\nprint(answer)\nraise ValueError('boom')\n".into(),
             100,
+            vec![],
         )
         .unwrap();
         let snapshots = result["snapshots"].as_array().unwrap();

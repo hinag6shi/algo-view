@@ -20,6 +20,12 @@
 /target/
 /build/
 /release/
+/packaging/arch/src/
+/packaging/arch/pkg/
+/packaging/arch/algo-view-0.1.0.alpha.2
+/packaging/arch/algo-view-0.1.0-alpha.2
+/packaging/arch/*.pkg.tar.zst
+/packaging/arch/*.pkg.tar.zst.sig
 
 # Temporary files and logs
 /.tmp/

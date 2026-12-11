@@ -1,0 +1,40 @@
+# Maintainer: algo-view contributors
+pkgname=algo-view
+pkgver=0.1.0.alpha.3
+pkgrel=1
+_upstreamver=0.1.0-alpha.2
+pkgdesc='Offline desktop application for visualizing real Python and C++ execution'
+arch=('x86_64')
+url='https://github.com/hinag6shi/algo-view'
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'python')
+makedepends=('base-devel' 'cargo' 'nodejs' 'npm')
+optdepends=('clang: compile C++ programs' 'gdb: debug C++ programs')
+source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/archive/refs/tags/v${_upstreamver}.tar.gz"
+        'algo-view.desktop'
+        'visualizations.patch')
+sha256sums=('5fb6fbf0e72d5457c259ef59397b9be1555642e4af14eb3633f0202970adf583'
+            '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
+            '786e601191d9963f53eb84edec798d9b971eb724ea0b680ccd452d512d5ed65e')
+
+prepare() {
+  cd "${srcdir}/${pkgname}-${_upstreamver}"
+  patch --forward --strip=1 --input="${srcdir}/visualizations.patch"
+}
+
+build() {
+  cd "${srcdir}/${pkgname}-${_upstreamver}"
+  npm ci
+  npm run build
+  export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }--remap-path-prefix=${srcdir}=."
+  cargo build --release --locked --package algo-view
+}
+
+package() {
+  cd "${srcdir}/${pkgname}-${_upstreamver}"
+  install -Dm755 target/release/algo-view "${pkgdir}/usr/bin/algo-view"
+  install -Dm644 "${srcdir}/algo-view.desktop" \
+    "${pkgdir}/usr/share/applications/algo-view.desktop"
+  install -Dm644 src-tauri/icons/icon.png \
+    "${pkgdir}/usr/share/pixmaps/algo-view.png"
+}
