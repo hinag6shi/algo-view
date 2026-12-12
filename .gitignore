@@ -24,6 +24,8 @@
 /packaging/arch/pkg/
 /packaging/arch/algo-view-0.1.0.alpha.2
 /packaging/arch/algo-view-0.1.0-alpha.2
+/packaging/arch/algo-view-0.2.0-alpha.1
+/packaging/arch/algo-view-0.2.0.alpha.1
 /packaging/arch/*.pkg.tar.zst
 /packaging/arch/*.pkg.tar.zst.sig
 

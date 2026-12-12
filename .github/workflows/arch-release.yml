@@ -1,0 +1,46 @@
+name: Arch Linux release
+
+on:
+  push:
+    tags: ['v0.2.0-alpha.1']
+
+permissions:
+  contents: write
+
+jobs:
+  arch-x86_64:
+    name: Build Arch Linux package
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Build in official Arch Linux environment
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/repo" \
+            --workdir /repo \
+            archlinux:base-devel \
+            bash -euo pipefail -c '
+              pacman -Syu --noconfirm --needed nodejs npm rust git webkit2gtk-4.1 gtk3 libayatana-appindicator python
+              useradd --create-home builder
+              chown -R builder:builder /repo
+              runuser -u builder -- bash -euo pipefail -c "cd /repo/packaging/arch && makepkg --cleanbuild --clean --noconfirm"
+            '
+
+      - name: Upload Arch package
+        uses: actions/upload-artifact@v4
+        with:
+          name: algo-view-arch-x86_64
+          path: packaging/arch/*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish alpha release with Arch package
+        uses: softprops/action-gh-release@v3
+        with:
+          name: algo-view ${{ github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          prerelease: true
+          generate_release_notes: true
+          files: packaging/arch/*.pkg.tar.zst
