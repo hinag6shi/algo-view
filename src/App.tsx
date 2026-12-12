@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
+import { Palette } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, executionActivity, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
+import { DEFAULT_CUSTOM_COLORS, THEME_PRESETS, deriveTheme, loadAppearance, saveAppearance, type ThemeBase } from './themes';
 import './style.css';
 
 (self as Window & { MonacoEnvironment?: { getWorker: () => Worker } }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -280,6 +282,8 @@ function ExecutionMap({ history, language, onSelect }: { history: Snapshot[]; la
 
 function App() {
   const state = useApp();
+  const [appearance, setAppearance] = useState(loadAppearance);
+  const [themeDialogOpen, setThemeDialogOpen] = useState(false);
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const cancelPlay = useRef(false);
   const [playing, setPlaying] = useState(false);
@@ -287,6 +291,13 @@ function App() {
   const [playbackMs, setPlaybackMs] = useState(500);
   const [stdinData, setStdinData] = useState('');
   const [workingDirectory, setWorkingDirectory] = useState<string | null>(null);
+  const activeTheme = useMemo(() => appearance.themeId === 'custom'
+    ? appearance.customColors
+    : THEME_PRESETS.find((theme) => theme.id === appearance.themeId)?.colors ?? DEFAULT_CUSTOM_COLORS,
+  [appearance]);
+  const themeVariables = useMemo(() => deriveTheme(activeTheme), [activeTheme]);
+  const themeStyle = themeVariables as CSSProperties;
+  const editorThemeName = `algo-view-${activeTheme.background.slice(1)}-${activeTheme.panel.slice(1)}-${activeTheme.accent.slice(1)}-${activeTheme.text.slice(1)}`;
   const viewed = state.history[state.cursor] ?? state.current;
   const viewedOutput = state.language === 'python' ? state.history.slice(0, state.cursor + 1).map((snapshot) => snapshot.output ?? '').join('') : state.output;
   const viewedError = state.language === 'python' ? viewed?.error : state.error;
@@ -308,6 +319,31 @@ function App() {
   }, [replaying, playbackMs]);
 
   useEffect(() => { invoke<string>('adapter_status', { language: state.language }).then(state.setAdapter).catch((error: unknown) => state.setAdapter(String(error))); }, [state.setAdapter, state.language]);
+  useEffect(() => { saveAppearance(appearance.themeId, appearance.customColors); }, [appearance]);
+  useEffect(() => {
+    const channel = (hex: string, start: number) => Number.parseInt(hex.slice(start, start + 2), 16);
+    const light = (channel(activeTheme.background, 1) * 299 + channel(activeTheme.background, 3) * 587 + channel(activeTheme.background, 5) * 114) / 1000 > 145;
+    monaco.editor.defineTheme(editorThemeName, {
+      base: light ? 'vs' : 'vs-dark', inherit: true, rules: [],
+      colors: {
+        'editor.background': themeVariables['--theme-editor-bg'],
+        'editor.foreground': activeTheme.text,
+        'editorLineNumber.foreground': themeVariables['--theme-subtle'],
+        'editorLineNumber.activeForeground': activeTheme.text,
+        'editorCursor.foreground': activeTheme.accent,
+        'editor.selectionBackground': themeVariables['--theme-accent-soft'],
+        'editor.lineHighlightBackground': `${activeTheme.accent}18`,
+        'editorGutter.background': themeVariables['--theme-editor-bg'],
+      },
+    });
+    monaco.editor.setTheme(editorThemeName);
+  }, [activeTheme, editorThemeName, themeVariables]);
+  useEffect(() => {
+    if (!themeDialogOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setThemeDialogOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [themeDialogOpen]);
   useEffect(() => {
     if (!editor) return;
     const decoration = editor.createDecorationsCollection(breakpoints.map((bp) => ({ range: new monaco.Range(bp.line, 1, bp.line, 1), options: { glyphMarginClassName: bp.enabled ? (bp.condition.trim() ? 'breakpoint-glyph breakpoint-glyph-conditional' : 'breakpoint-glyph') : 'breakpoint-glyph-disabled', glyphMarginHoverMessage: { value: `Точка останова${bp.condition ? ` · условие: \`${bp.condition}\`` : ''}${bp.enabled ? '' : ' · выключена'}` } } })));
@@ -371,8 +407,8 @@ function App() {
     } catch (error) { useApp.getState().setError(String(error)); }
     finally { setPlaying(false); useApp.getState().setBusy(false); }
   }
-  return <main className="app">
-    <header className="topbar"><div className="brand"><span className="mark">{'{ }'}</span><strong>algo-view</strong><span className="tag">Визуализация выполнения кода</span></div><div className="status">Локально · {state.adapter}</div></header>
+  return <main className="app" style={themeStyle}>
+    <header className="topbar"><div className="brand"><span className="mark">{'{ }'}</span><strong>algo-view</strong><span className="tag">Визуализация выполнения кода</span></div><div className="topbar-actions"><button className="theme-open" onClick={() => setThemeDialogOpen(true)} aria-haspopup="dialog" aria-expanded={themeDialogOpen}><Palette size={15}/>Внешний вид</button><div className="status">Локально · {state.adapter}</div></div></header>
     <div className="toolbar">
       <label>Язык <select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as Language); }}><option value="python">Python</option>{!windowsBuild && <><option value="cpp">C++</option><option value="rust">Rust</option></>}</select></label>
       <button className="primary" onClick={run} disabled={state.busy}>{state.language === 'python' ? 'Запустить и записать' : 'Запустить'}</button>
@@ -389,12 +425,12 @@ function App() {
       </>}
     </div>
     <section className="input-panel" aria-label="Ввод программы">
-      <div className="input-panel-heading"><strong>ВВОД ПРОГРАММЫ</strong><span>Заранее подставляется в Python input(), C++ cin и Rust read_line().</span><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
-      <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} placeholder={'Например:\nAda\n42'} rows={2} />
+      <div className="input-panel-heading"><strong>ВВОД ПРОГРАММЫ</strong><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
+      <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} rows={2} />
     </section>
     <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language !== 'python' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
     <div className="workspace">
-      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : state.language === 'cpp' ? 'main.cpp · C++' : 'main.rs · Rust'}</span></div><Editor height="100%" language={state.language} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
+      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : state.language === 'cpp' ? 'main.cpp · C++' : 'main.rs · Rust'}</span></div><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
       <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
         <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
           {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
@@ -406,6 +442,22 @@ function App() {
     </div>
     <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Снимок сохраняется при входе в каждую строку Python; назад показывает запись, а не перемотку процесса.' : 'Снимки сохранены на остановках GDB; назад показывает записанное состояние.'}</small></section>
     <footer className="console"><div className="console-title">ВЫВОД ПРОГРАММЫ</div>{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения появится здесь.'}</pre></footer>
+    {themeDialogOpen && <div className="theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setThemeDialogOpen(false); }}>
+      <section className="theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-dialog-title">
+        <div className="theme-dialog-head"><h2 id="theme-dialog-title">Внешний вид</h2><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
+        <p>Готовые темы</p>
+        <div className="theme-preset-grid">{THEME_PRESETS.map((preset) => <button key={preset.id} className="theme-preset" aria-pressed={appearance.themeId === preset.id} onClick={() => setAppearance((current) => ({ ...current, themeId: preset.id }))}>
+          <span className="theme-swatches" aria-hidden="true"><i style={{ background: preset.colors.background }}/><i style={{ background: preset.colors.panel }}/><i style={{ background: preset.colors.accent }}/></span><span className="theme-preset-name">{preset.name}</span>
+        </button>)}<button className="theme-preset" aria-pressed={appearance.themeId === 'custom'} onClick={() => setAppearance((current) => ({ ...current, themeId: 'custom' }))}>
+          <span className="theme-swatches" aria-hidden="true"><i style={{ background: appearance.customColors.background }}/><i style={{ background: appearance.customColors.panel }}/><i style={{ background: appearance.customColors.accent }}/></span><span className="theme-preset-name">Своя</span>
+        </button></div>
+        <p className="theme-custom-title">Своя цветовая схема</p>
+        <div className="theme-color-grid">{([
+          ['background', 'Фон'], ['panel', 'Панели'], ['accent', 'Акцент'], ['text', 'Текст'],
+        ] as [keyof ThemeBase, string][]).map(([key, label]) => <label key={key}>{label}<input type="color" value={appearance.customColors[key]} aria-label={label} onChange={(event) => setAppearance((current) => ({ themeId: 'custom', customColors: { ...current.customColors, [key]: event.target.value } }))}/></label>)}</div>
+        <div className="theme-dialog-note">Выбор сохраняется на этом компьютере. Изменения цветов кода применяются и в редакторе.</div>
+      </section>
+    </div>}
   </main>;
 }
 
