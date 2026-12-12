@@ -2,7 +2,7 @@ name: Arch Linux release
 
 on:
   push:
-    tags: ['v0.2.0-alpha.2']
+    tags: ['v0.2.0-alpha.3']
 
 permissions:
   contents: write
@@ -32,7 +32,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: algo-view-arch-x86_64
-          path: packaging/arch/algo-view-0.2.0.alpha.2-1-x86_64.pkg.tar.zst
+          path: packaging/arch/algo-view-0.2.0.alpha.3-1-x86_64.pkg.tar.zst
           if-no-files-found: error
           retention-days: 30
 
@@ -43,4 +43,4 @@ jobs:
           tag_name: ${{ github.ref_name }}
           prerelease: true
           generate_release_notes: true
-          files: packaging/arch/algo-view-0.2.0.alpha.2-1-x86_64.pkg.tar.zst
+          files: packaging/arch/algo-view-0.2.0.alpha.3-1-x86_64.pkg.tar.zst
