@@ -55,9 +55,14 @@ pub fn capture(
     source: String,
     requested_steps: u32,
     breakpoints: Vec<Value>,
+    stdin_data: String,
+    working_directory: Option<String>,
 ) -> Result<Value, String> {
     if source.len() > 1024 * 1024 {
         return Err("Source file exceeds 1 MiB".into());
+    }
+    if stdin_data.len() > 1024 * 1024 {
+        return Err("Program input exceeds 1 MiB".into());
     }
     let steps = requested_steps.clamp(1, 500);
     let dir = std::env::temp_dir().join(format!(
@@ -70,8 +75,10 @@ pub fn capture(
     let source_path = dir.join("main.py");
     let runner_path = dir.join("runner.py");
     let trace_path = dir.join("trace.jsonl");
+    let stdin_path = dir.join("stdin.txt");
     fs::write(&source_path, source).map_err(|e| e.to_string())?;
     fs::write(&runner_path, RUNNER).map_err(|e| e.to_string())?;
+    fs::write(&stdin_path, stdin_data).map_err(|e| e.to_string())?;
     let (executable, prefix_args) = python_command()?;
     let mut command = Command::new(executable);
     command.args(prefix_args);
@@ -82,8 +89,14 @@ pub fn capture(
         .arg(&trace_path)
         .arg(steps.to_string())
         .arg(serde_json::to_string(&breakpoints).map_err(|e| e.to_string())?)
-        .current_dir(&dir)
-        .stdin(Stdio::null())
+        .current_dir(
+            working_directory
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| dir.clone()),
+        )
+        .stdin(Stdio::from(
+            fs::File::open(&stdin_path).map_err(|e| e.to_string())?,
+        ))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -130,6 +143,8 @@ mod tests {
             "values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n".into(),
             100,
             vec![],
+            String::new(),
+            None,
         )
         .unwrap();
         let snapshots = result["snapshots"].as_array().unwrap();
@@ -151,7 +166,14 @@ mod tests {
 
     #[test]
     fn bounds_infinite_loop_by_step_count() {
-        let result = capture("x = 0\nwhile True:\n x += 1\n".into(), 10, vec![]).unwrap();
+        let result = capture(
+            "x = 0\nwhile True:\n x += 1\n".into(),
+            10,
+            vec![],
+            String::new(),
+            None,
+        )
+        .unwrap();
         let snapshots = result["snapshots"].as_array().unwrap();
         assert_eq!(
             snapshots
@@ -172,6 +194,8 @@ mod tests {
             "def double(value):\n    result = value * 2\n    return result\n\nanswer = double(7)\nprint(answer)\nraise ValueError('boom')\n".into(),
             100,
             vec![],
+            String::new(),
+            None,
         )
         .unwrap();
         let snapshots = result["snapshots"].as_array().unwrap();
@@ -191,5 +215,55 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("ValueError: boom"));
+    }
+
+    #[test]
+    fn passes_prefilled_stdin_to_python_input() {
+        let result = capture(
+            "name = input('Name? ')\nprint('Hello', name)\n".into(),
+            100,
+            vec![],
+            "Ada\n".into(),
+            None,
+        )
+        .unwrap();
+        let snapshots = result["snapshots"].as_array().unwrap();
+        assert!(snapshots
+            .iter()
+            .any(|snapshot| snapshot["variables"]
+                .as_array()
+                .is_some_and(|variables| variables
+                    .iter()
+                    .any(|value| value["name"] == "name" && value["value"] == "'Ada'"))));
+        let output = snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot["output"].as_str())
+            .collect::<String>();
+        assert!(output.contains("Name? Hello Ada"));
+    }
+
+    #[test]
+    fn runs_with_selected_working_directory() {
+        let workspace = std::env::temp_dir().join(format!(
+            "algo-view-python-cwd-{}-{}",
+            std::process::id(),
+            NEXT_RUN.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&workspace).unwrap();
+        fs::write(workspace.join("number.txt"), "17\n").unwrap();
+        let result = capture(
+            "value = open('number.txt', encoding='utf-8').read().strip()\nprint(value)\n".into(),
+            100,
+            vec![],
+            String::new(),
+            Some(workspace.to_string_lossy().into_owned()),
+        );
+        let _ = fs::remove_dir_all(&workspace);
+        let snapshots = result.unwrap()["snapshots"].as_array().unwrap().clone();
+        let output = snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot["output"].as_str())
+            .collect::<String>();
+        assert_eq!(output, "17\n");
     }
 }

@@ -3,6 +3,7 @@ import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
 import { invoke } from '@tauri-apps/api/core';
+import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
 import './style.css';
@@ -268,6 +269,8 @@ function App() {
   const [playing, setPlaying] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [playbackMs, setPlaybackMs] = useState(500);
+  const [stdinData, setStdinData] = useState('');
+  const [workingDirectory, setWorkingDirectory] = useState<string | null>(null);
   const viewed = state.history[state.cursor] ?? state.current;
   const viewedOutput = state.language === 'python' ? state.history.slice(0, state.cursor + 1).map((snapshot) => snapshot.output ?? '').join('') : state.output;
   const viewedError = state.language === 'python' ? viewed?.error : state.error;
@@ -306,11 +309,11 @@ function App() {
     state.beginRun(); state.setBusy(true);
     try {
       if (state.language === 'python') {
-        const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300, breakpoints });
+        const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300, breakpoints, stdinData, workingDirectory });
         state.setTrace(trace.snapshots);
         if (trace.snapshots.at(-1)?.error) state.setError(trace.snapshots.at(-1)!.error!);
       } else {
-        const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, breakpoints });
+        const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, breakpoints, stdinData, workingDirectory });
         state.verifyBreakpoints(snapshot.breakpoints);
         state.setResult(snapshot);
       }
@@ -323,6 +326,23 @@ function App() {
     try { state.setResult(await invoke<Snapshot>('debug_control', { command })); }
     catch (error) { state.setError(String(error)); }
     finally { state.setBusy(false); }
+  }
+  async function chooseWorkingDirectory() {
+    const selected = await open({ directory: true, multiple: false, title: 'Выберите рабочую папку программы' });
+    if (typeof selected === 'string') setWorkingDirectory(selected);
+  }
+  async function loadInputFile() {
+    if (!workingDirectory) {
+      state.setError('Сначала выберите рабочую папку. Файл ввода выбирается внутри неё.');
+      return;
+    }
+    const selected = await open({ directory: false, multiple: false, title: 'Выберите файл ввода', filters: [{ name: 'Файлы ввода', extensions: ['txt', 'dat', 'csv', 'in'] }] });
+    if (typeof selected !== 'string') return;
+    try {
+      const contents = await invoke<string>('read_stdin_file', { path: selected, workingDirectory });
+      setStdinData(contents);
+      state.setError('');
+    } catch (error) { state.setError(String(error)); }
   }
   async function play() {
     cancelPlay.current = false; setPlaying(true); state.setBusy(true); state.setError('');
@@ -340,6 +360,8 @@ function App() {
     <div className="toolbar">
       <label>Язык <select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as 'python' | 'cpp'); }}><option value="python">Python</option>{!windowsBuild && <option value="cpp">C++</option>}</select></label>
       <button className="primary" onClick={run} disabled={state.busy}>{state.language === 'python' ? 'Запустить и записать' : 'Запустить'}</button>
+      <button onClick={chooseWorkingDirectory} disabled={state.busy}>Рабочая папка…</button>
+      {workingDirectory && <span className="workspace-path" title={workingDirectory}>{workingDirectory}</span>}
       {state.language === 'python' ? <button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.busy || state.cursor >= state.history.length - 1}>Шаг →</button> : <>
         <button onClick={() => control('next')} disabled={state.busy || !live}>Шаг</button>
         <button onClick={play} disabled={state.busy || !live}>Записать шаги</button>
@@ -350,6 +372,10 @@ function App() {
         <button onClick={() => control('disconnect')} disabled={state.busy || !state.current}>Завершить</button>
       </>}
     </div>
+    <section className="input-panel" aria-label="Ввод программы">
+      <div className="input-panel-heading"><strong>ВВОД ПРОГРАММЫ</strong><span>Заранее подставляется в input() / cin; каждый запрос читает следующую строку.</span><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
+      <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} placeholder={'Например:\nAda\n42'} rows={2} />
+    </section>
     <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language === 'cpp' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
     <div className="workspace">
       <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : 'main.cpp · C++'}</span></div><Editor height="100%" language={state.language === 'python' ? 'python' : 'cpp'} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>

@@ -32,9 +32,18 @@ impl Drop for Session {
 }
 
 impl SessionManager {
-    pub fn start(&self, source_text: String, breakpoints: Vec<Value>) -> Result<Value, String> {
+    pub fn start(
+        &self,
+        source_text: String,
+        breakpoints: Vec<Value>,
+        stdin_data: String,
+        working_directory: Option<String>,
+    ) -> Result<Value, String> {
         if source_text.len() > 1024 * 1024 {
             return Err("Source file exceeds 1 MiB".into());
+        }
+        if stdin_data.len() > 1024 * 1024 {
+            return Err("Program input exceeds 1 MiB".into());
         }
         if breakpoints
             .iter()
@@ -52,7 +61,22 @@ impl SessionManager {
         fs::create_dir(&dir).map_err(|e| e.to_string())?;
         let source = dir.join("main.cpp");
         let binary = dir.join("program");
+        let stdin_file = dir.join("stdin.txt");
+        let wrapper = dir.join("inferior-wrapper.sh");
         fs::write(&source, source_text).map_err(|e| e.to_string())?;
+        fs::write(&stdin_file, stdin_data).map_err(|e| e.to_string())?;
+        let shell_input = stdin_file.to_string_lossy().replace('\'', "'\\''");
+        fs::write(
+            &wrapper,
+            format!("#!/bin/sh\nexec \"$@\" < '{shell_input}'\n"),
+        )
+        .map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
         let compile = Command::new("clang++")
             .args(["-g", "-O0"])
             .arg(&source)
@@ -65,15 +89,15 @@ impl SessionManager {
             let _ = fs::remove_dir_all(&dir);
             return Err(message);
         }
-        let adapter = Adapter::spawn(
-            std::path::Path::new("/usr/bin/gdb"),
-            &[
-                "--interpreter=dap".into(),
-                "-iex".into(),
-                "set debuginfod enabled off".into(),
-            ],
-        )
-        .map_err(|e| e.to_string())?;
+        let adapter_args = vec![
+            "--interpreter=dap".into(),
+            "-iex".into(),
+            "set debuginfod enabled off".into(),
+            "-iex".into(),
+            format!("set exec-wrapper \"{}\"", gdb_quote(&wrapper)),
+        ];
+        let adapter = Adapter::spawn(std::path::Path::new("/usr/bin/gdb"), &adapter_args)
+            .map_err(|e| e.to_string())?;
         adapter.client.request("initialize", json!({"clientID":"algo-view","adapterID":"gdb","linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path"}), TIMEOUT).map_err(|e| e.to_string())?;
         let mut session = Session {
             adapter,
@@ -96,7 +120,7 @@ impl SessionManager {
             let launch = scope.spawn(|| {
                 session.adapter.client.request(
                     "launch",
-                    json!({"program":binary,"stopOnEntry":dap_breakpoints.is_empty()}),
+                    json!({"program":binary,"stopOnEntry":dap_breakpoints.is_empty(),"cwd":working_directory}),
                     TIMEOUT,
                 )
             });
@@ -145,6 +169,12 @@ impl SessionManager {
             .map_err(|e| e.to_string())?;
         snapshot(session)
     }
+}
+
+fn gdb_quote(path: &std::path::Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
 }
 
 fn snapshot(session: &mut Session) -> Result<Value, String> {
@@ -269,7 +299,7 @@ mod tests {
     #[ignore = "requires clang++ and GDB DAP"]
     fn manager_debugs_real_cpp() {
         let manager = SessionManager::default();
-        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), vec![json!({"line":4,"condition":"value == 42","enabled":true})]).unwrap();
+        let state = manager.start("#include <iostream>\nint main() {\n int value = 42;\n std::cout << value << std::endl;\n return 0;\n}\n".into(), vec![json!({"line":4,"condition":"value == 42","enabled":true})], String::new(), None).unwrap();
         assert_eq!(state["status"], "stopped");
         assert_eq!(state["frames"][0]["line"], 4);
         assert!(state["variables"]
@@ -286,7 +316,7 @@ mod tests {
     #[ignore = "requires clang++ and GDB DAP"]
     fn captures_array_elements_from_real_runtime() {
         let manager = SessionManager::default();
-        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), vec![json!({"line":3,"enabled":true})]).unwrap();
+        let state = manager.start("int main() {\n int values[3] = {3, 5, 8};\n int total = values[0] + values[1];\n return total;\n}\n".into(), vec![json!({"line":3,"enabled":true})], String::new(), None).unwrap();
         let values = state["variables"]
             .as_array()
             .unwrap()
@@ -299,6 +329,28 @@ mod tests {
         assert_eq!(children.len(), 3);
         assert_eq!(children[0]["value"], "3");
         assert_eq!(children[2]["value"], "8");
+        manager.control("disconnect").unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires clang++ and GDB DAP"]
+    fn passes_prefilled_stdin_to_cpp_program() {
+        let manager = SessionManager::default();
+        let source = "#include <iostream>\n#include <string>\nint main() {\n    std::string name;\n    std::cin >> name;\n    std::cout << \"Hello \" << name << std::endl;\n    return 0;\n}\n";
+        let state = manager
+            .start(
+                source.into(),
+                vec![json!({"line":6,"enabled":true})],
+                "Ada\n".into(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(state["status"], "stopped");
+        let result = manager.control("continue").unwrap();
+        assert!(result["output"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Hello Ada"));
         manager.control("disconnect").unwrap();
     }
 }
