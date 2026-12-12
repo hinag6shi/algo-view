@@ -16,7 +16,7 @@ Requires Rust, GTK/WebKit2GTK 4.1, Node.js and Python 3. Run `npm ci` once, then
 
 ## Download a release
 
-Download packages from the [GitHub Releases](https://github.com/hinag6shi/algo-view/releases) page. Release packages are built by GitHub Actions. Version `v0.2.0-alpha.2` publishes an Arch Linux x86_64 package. These are alpha builds; expect missing features and report problems through GitHub Issues.
+Download packages from the [GitHub Releases](https://github.com/hinag6shi/algo-view/releases) page. Release packages are built by GitHub Actions. Version `v0.2.0-alpha.3` publishes an Arch Linux x86_64 package. These are alpha builds; expect missing features and report problems through GitHub Issues.
 
 ## Build on Linux
 
@@ -31,10 +31,10 @@ The AppImage and `.deb` files are written under `target/release/bundle/`.
 
 ## Arch Linux
 
-The Arch package for `v0.2.0-alpha.2` is built by GitHub Actions. Download its `.pkg.tar.zst` asset from Releases, then install it with:
+The Arch package for `v0.2.0-alpha.3` is built by GitHub Actions. Download its `.pkg.tar.zst` asset from Releases, then install it with:
 
 ```bash
-sudo pacman -U algo-view-0.2.0.alpha.2-1-x86_64.pkg.tar.zst
+sudo pacman -U algo-view-0.2.0.alpha.3-1-x86_64.pkg.tar.zst
 ```
 
 The corresponding `PKGBUILD` is under `packaging/arch/` for reproducible local builds.

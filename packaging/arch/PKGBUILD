@@ -1,8 +1,8 @@
 # Maintainer: algo-view contributors
 pkgname=algo-view
-pkgver=0.2.0.alpha.2
+pkgver=0.2.0.alpha.3
 pkgrel=1
-_upstreamver=0.2.0-alpha.1
+_upstreamver=0.2.0-alpha.2
 pkgdesc='Offline desktop application for visualizing real Python, C++ and Rust execution'
 arch=('x86_64')
 url='https://github.com/hinag6shi/algo-view'
@@ -13,9 +13,9 @@ optdepends=('clang: compile C++ programs' 'gdb: debug C++ and Rust programs' 'ru
 source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/archive/refs/tags/v${_upstreamver}.tar.gz"
         'algo-view.desktop'
         'visualizations.patch')
-sha256sums=('389ae06cdb34b9e78251e00dfa7003d59ae36ec7568d6aeb2bd7acbee898d3fd'
+sha256sums=('f28869dcabd3fbb20ad4d49ebdb99d9b46a9fd7f27f79b356f1d352986e57c45'
             '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
-            '5de38eb526e339050e614cd9f74584352d9772db1488132004f820c188a61490')
+            '1e3f36c8a8cb5d0024ddd81263f5bacd34ed1ba8b9351f34d99b2831039582ad')
 
 options=('!debug')
 
@@ -40,4 +40,6 @@ package() {
     "${pkgdir}/usr/share/applications/algo-view.desktop"
   install -Dm644 src-tauri/icons/icon.png \
     "${pkgdir}/usr/share/pixmaps/algo-view.png"
+  install -Dm644 src-tauri/icons/icon.png \
+    "${pkgdir}/usr/share/icons/hicolor/256x256/apps/algo-view.png"
 }
