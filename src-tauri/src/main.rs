@@ -20,6 +20,35 @@ fn adapter_status(language: String) -> Result<String, String> {
     if language == "python" {
         return python_trace::python_executable().map(|path| format!("Доступен Python 3: {path}"));
     }
+    if language == "rust" {
+        #[cfg(windows)]
+        return Err("В Windows-сборке пока доступен только Python.".into());
+        #[cfg(not(windows))]
+        {
+            let compiler = find_on_path("rustc");
+            let debugger = find_on_path("rust-gdb");
+            return match (compiler, debugger) {
+                (Some(compiler), Some(debugger)) => Ok(format!(
+                    "Rust доступен · rustc: {} · отладчик: {}",
+                    compiler.display(),
+                    debugger.display()
+                )),
+                (compiler, debugger) => {
+                    let mut missing = Vec::new();
+                    if compiler.is_none() {
+                        missing.push("rustc");
+                    }
+                    if debugger.is_none() {
+                        missing.push("rust-gdb");
+                    }
+                    Err(format!(
+                        "Rust недоступен: не найден {}. Установите Rust и GDB.",
+                        missing.join(" и ")
+                    ))
+                }
+            };
+        }
+    }
     #[cfg(windows)]
     return Err("В Windows-сборке пока доступен только Python.".into());
     #[cfg(not(windows))]
@@ -77,6 +106,7 @@ async fn trace_python(
 async fn start_debug(
     state: State<'_, SessionManager>,
     source: String,
+    language: String,
     breakpoints: Vec<Value>,
     stdin_data: String,
     working_directory: Option<String>,
@@ -86,14 +116,21 @@ async fn start_debug(
         .transpose()?;
     #[cfg(windows)]
     {
-        let _ = (state, source, breakpoints, stdin_data, working_directory);
+        let _ = (
+            state,
+            source,
+            language,
+            breakpoints,
+            stdin_data,
+            working_directory,
+        );
         return Err("В Windows-сборке пока доступен только Python.".into());
     }
     #[cfg(not(windows))]
     {
         let manager = state.inner().clone();
         tauri::async_runtime::spawn_blocking(move || {
-            manager.start(source, breakpoints, stdin_data, working_directory)
+            manager.start(source, language, breakpoints, stdin_data, working_directory)
         })
         .await
         .map_err(|e| e.to_string())?

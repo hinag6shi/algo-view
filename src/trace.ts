@@ -10,6 +10,22 @@ export type Snapshot = {
   error?: string;
 };
 
+export type LineActivity = { line: number; visits: number; changedValues: number; lastStep: number };
+
+export function executionActivity(history: Snapshot[]): LineActivity[] {
+  const lines = new Map<number, LineActivity>();
+  history.forEach((snapshot, step) => {
+    const line = snapshot.frames?.[0]?.line;
+    if (!line || !Number.isInteger(line) || line < 1) return;
+    const activity = lines.get(line) ?? { line, visits: 0, changedValues: 0, lastStep: step };
+    activity.visits++;
+    activity.lastStep = step;
+    if (step > 0) activity.changedValues += changedNames(history[step - 1], snapshot).size;
+    lines.set(line, activity);
+  });
+  return [...lines.values()].sort((left, right) => right.visits - left.visits || left.line - right.line);
+}
+
 export type Edge = { from: string; to: string; weight?: string };
 export type InferredGraph = {
   name: string; nodes: string[]; edges: Edge[]; directed: boolean;
@@ -52,9 +68,33 @@ export function categoricalSequence(variable: Variable): string[] | undefined {
 }
 
 export function mappingEntries(variable: Variable): Array<[string, string]> | undefined {
+  if (!isMappingVariable(variable)) return undefined;
+  return mappingChildren(variable).map((entry) => [mappingKey(entry), entry.children?.length ? `${entry.type ?? 'object'} (${entry.children.length})` : entry.value]);
+}
+
+function mappingChildren(variable: Variable): Variable[] {
+  const children = variable.children ?? [];
+  if (!children.length || children.some((entry) => !/^(?:key|val)\d+$/.test(entry.name))) return children;
+  const byIndex = new Map<string, { key?: Variable; value?: Variable }>();
+  for (const entry of children) {
+    const match = /^(key|val)(\d+)$/.exec(entry.name)!;
+    const pair = byIndex.get(match[2]) ?? {};
+    pair[match[1] === 'key' ? 'key' : 'value'] = entry;
+    byIndex.set(match[2], pair);
+  }
+  return [...byIndex.values()].flatMap(({ key, value }) => key && value ? [{ ...value, name: key.value, value: value.value }] : []);
+}
+
+function isMappingVariable(variable: Variable): boolean {
   const type = (variable.type ?? '').toLowerCase();
-  if (!['dict', 'mapping', 'defaultdict', 'orderedict'].some((name) => type.includes(name))) return undefined;
-  return (variable.children ?? []).map((entry) => [entry.name, entry.children?.length ? `${entry.type ?? 'object'} (${entry.children.length})` : entry.value]);
+  return ['dict', 'mapping', 'defaultdict', 'orderedict', 'hashmap', 'btreemap'].some((name) => type.includes(name))
+    || /^hashmap\(/i.test(variable.value.trim())
+    || (variable.children?.some((child) => /^key\d+$/.test(child.name)) && variable.children?.some((child) => /^val\d+$/.test(child.name))) === true;
+}
+
+function mappingKey(entry: Variable): string {
+  const raw = entry.name.match(/^\[(.*)\]$/)?.[1] ?? entry.name;
+  return displayScalar({ ...entry, name: raw, value: raw, children: undefined }) ?? raw;
 }
 
 export function matrixValues(variable: Variable): number[][] | undefined {
@@ -121,21 +161,22 @@ export function inferGraph(variable: Variable): InferredGraph | undefined {
   const addEdge = (from: string, to: string, weight?: string) => {
     nodes.add(from); nodes.add(to); edges.push(weight === undefined ? { from, to } : { from, to, weight });
   };
-  const children = variable.children ?? [];
-  const type = (variable.type ?? '').toLowerCase();
+  const children = mappingChildren(variable);
   const isContainer = (item: Variable) => ['list', 'tuple', 'set', 'frozenset', 'array'].includes((item.type ?? '').toLowerCase()) || isSequence(item);
-  const isMapping = (item: Variable) => (item.type ?? '').toLowerCase().includes('dict') || (item.type ?? '').toLowerCase().includes('map');
+  const isMapping = (item: Variable) => isMappingVariable(item) || (item.type ?? '').toLowerCase().includes('map');
 
   // An adjacency map/dict has node keys mapped to lists of neighboring nodes.
-  if (type === 'dict' || type.includes('dict')) {
+  if (isMapping(variable)) {
     const adjacency = children.length > 0 && children.every((entry) => isContainer(entry) || isMapping(entry) || entry.value.trim() === '[]');
     if (adjacency) {
       for (const entry of children) {
-        const from = displayScalar({ ...entry, value: entry.name, children: undefined }) ?? entry.name;
+        const key = mappingKey(entry);
+        const from = displayScalar({ ...entry, name: key, value: key, children: undefined }) ?? key;
         nodes.add(from);
         if (isMapping(entry)) {
-          for (const [neighborName, neighbor] of (entry.children ?? []).map((neighbor) => [neighbor.name, neighbor] as const)) {
-            const to = displayScalar({ ...neighbor, value: neighborName, children: undefined });
+          for (const neighbor of entry.children ?? []) {
+            const neighborKey = mappingKey(neighbor);
+            const to = displayScalar({ ...neighbor, name: neighborKey, value: neighborKey, children: undefined });
             const weight = displayScalar(neighbor);
             if (to !== undefined) addEdge(from, to, weight);
           }

@@ -5,17 +5,19 @@ import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.wor
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
-import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
+import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, executionActivity, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
 import './style.css';
 
 (self as Window & { MonacoEnvironment?: { getWorker: () => Worker } }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
 const windowsBuild = navigator.userAgent.includes('Windows');
 
+type Language = 'python' | 'cpp' | 'rust';
+type DebugLanguage = 'cpp' | 'rust';
 type State = {
-  source: string; language: 'python' | 'cpp'; sources: Record<'python' | 'cpp', string>; breakpoints: Record<'python' | 'cpp', Breakpoint[]>; adapter: string; current: Snapshot | null; history: Snapshot[];
+  source: string; language: Language; sources: Record<Language, string>; breakpoints: Record<Language, Breakpoint[]>; adapter: string; current: Snapshot | null; history: Snapshot[];
   cursor: number; output: string; error: string; busy: boolean;
-  setSource: (source: string) => void; setLanguage: (language: 'python' | 'cpp') => void; toggleBreakpoint: (line: number) => void; updateBreakpoint: (line: number, patch: Partial<Breakpoint>) => void; removeBreakpoint: (line: number) => void; verifyBreakpoints: (verified: Snapshot['breakpoints']) => void; setAdapter: (adapter: string) => void;
+  setSource: (source: string) => void; setLanguage: (language: Language) => void; toggleBreakpoint: (line: number) => void; updateBreakpoint: (line: number, patch: Partial<Breakpoint>) => void; removeBreakpoint: (line: number) => void; verifyBreakpoints: (language: DebugLanguage, verified: Snapshot['breakpoints']) => void; setAdapter: (adapter: string) => void;
   beginRun: () => void; setResult: (snapshot: Snapshot) => void; setTrace: (snapshots: Snapshot[]) => void; setCursor: (cursor: number) => void;
   setError: (error: string) => void; setBusy: (busy: boolean) => void;
 };
@@ -39,14 +41,14 @@ function remapBreakpointsForEdit(previous: string, next: string, breakpoints: Br
 const useApp = create<State>((set) => ({
   source: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n',
   language: 'python',
-  sources: { python: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n', cpp: '#include <iostream>\n\nint main() {\n    int values[3] = {3, 5, 8};\n    int sum = values[0] + values[1] + values[2];\n    std::cout << sum << std::endl;\n    return 0;\n}\n' },
-  breakpoints: { python: [], cpp: [] }, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
+  sources: { python: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n', cpp: '#include <iostream>\n\nint main() {\n    int values[3] = {3, 5, 8};\n    int sum = values[0] + values[1] + values[2];\n    std::cout << sum << std::endl;\n    return 0;\n}\n', rust: 'fn main() {\n    let mut values = vec![7_i32, 2, 5, 1, 4];\n\n    for index in 0..values.len() {\n        let smallest = (index..values.len())\n            .min_by_key(|&candidate| values[candidate])\n            .unwrap();\n        values.swap(index, smallest);\n    }\n\n    println!("{values:?}");\n}\n' },
+  breakpoints: { python: [], cpp: [], rust: [] }, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
   setSource: (source) => set((state) => ({ source, sources: { ...state.sources, [state.language]: source }, breakpoints: { ...state.breakpoints, [state.language]: remapBreakpointsForEdit(state.source, source, state.breakpoints[state.language]) } })),
   setLanguage: (language) => set((state) => ({ language, source: state.sources[language], current: null, history: [], cursor: 0, output: '', error: '', adapter: 'Проверка среды…' })),
   toggleBreakpoint: (line) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].some((bp) => bp.line === line) ? state.breakpoints[state.language].filter((bp) => bp.line !== line) : [...state.breakpoints[state.language], { line, condition: '', enabled: true }].sort((a, b) => a.line - b.line) } })),
   updateBreakpoint: (line, patch) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].map((bp) => bp.line === line ? { ...bp, ...patch, verified: undefined, verificationMessage: undefined } : bp) } })),
   removeBreakpoint: (line) => set((state) => ({ breakpoints: { ...state.breakpoints, [state.language]: state.breakpoints[state.language].filter((bp) => bp.line !== line) } })),
-  verifyBreakpoints: (verified) => set((state) => ({ breakpoints: { ...state.breakpoints, cpp: state.breakpoints.cpp.map((bp) => { const result = verified?.find((item) => item.line === bp.line); return result ? { ...bp, verified: result.verified, verificationMessage: result.message } : { ...bp, verified: undefined, verificationMessage: undefined }; }) } })),
+  verifyBreakpoints: (language, verified) => set((state) => ({ breakpoints: { ...state.breakpoints, [language]: state.breakpoints[language].map((bp) => { const result = verified?.find((item) => item.line === bp.line); return result ? { ...bp, verified: result.verified, verificationMessage: result.message } : { ...bp, verified: undefined, verificationMessage: undefined }; }) } })),
   setAdapter: (adapter) => set({ adapter }),
   beginRun: () => set({ current: null, history: [], cursor: 0, output: '', error: '' }),
   setResult: (snapshot) => set((state) => {
@@ -262,6 +264,20 @@ function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; pre
   </section>;
 }
 
+function ExecutionMap({ history, language, onSelect }: { history: Snapshot[]; language: Language; onSelect: (activity: ReturnType<typeof executionActivity>[number]) => void }) {
+  const activity = executionActivity(history).slice(0, 12);
+  if (!activity.length) return null;
+  const peak = Math.max(...activity.map((line) => line.visits));
+  return <section className="execution-map">
+    <div className="execution-map-heading"><div><strong>КАРТА ВЫПОЛНЕНИЯ</strong><span>Частота строк в реальных снимках и изменения значений</span></div><small>{history.length} снимков</small></div>
+    <div className="execution-map-lines">{activity.map((line) => <button key={line.line} onClick={() => onSelect(line)} title={`Перейти к последнему снимку строки ${line.line}`}>
+      <code>{line.line}</code><span className="execution-map-track"><span style={{ width: `${Math.max(4, line.visits / peak * 100)}%` }}/></span>
+      <small>{line.visits}× · {line.changedValues} изм.</small>
+    </button>)}</div>
+      <div className="execution-map-caption">{language === 'python' ? 'Учитываются записанные line-события Python.' : 'Учитываются остановки, полученные через GDB.'} Нажмите строку, чтобы открыть соответствующий снимок. Это профиль трассы, а не предположение об алгоритме.</div>
+  </section>;
+}
+
 function App() {
   const state = useApp();
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -313,8 +329,8 @@ function App() {
         state.setTrace(trace.snapshots);
         if (trace.snapshots.at(-1)?.error) state.setError(trace.snapshots.at(-1)!.error!);
       } else {
-        const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, breakpoints, stdinData, workingDirectory });
-        state.verifyBreakpoints(snapshot.breakpoints);
+        const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, language: state.language, breakpoints, stdinData, workingDirectory });
+        state.verifyBreakpoints(state.language, snapshot.breakpoints);
         state.setResult(snapshot);
       }
     }
@@ -358,7 +374,7 @@ function App() {
   return <main className="app">
     <header className="topbar"><div className="brand"><span className="mark">{'{ }'}</span><strong>algo-view</strong><span className="tag">Визуализация выполнения кода</span></div><div className="status">Локально · {state.adapter}</div></header>
     <div className="toolbar">
-      <label>Язык <select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as 'python' | 'cpp'); }}><option value="python">Python</option>{!windowsBuild && <option value="cpp">C++</option>}</select></label>
+      <label>Язык <select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as Language); }}><option value="python">Python</option>{!windowsBuild && <><option value="cpp">C++</option><option value="rust">Rust</option></>}</select></label>
       <button className="primary" onClick={run} disabled={state.busy}>{state.language === 'python' ? 'Запустить и записать' : 'Запустить'}</button>
       <button onClick={chooseWorkingDirectory} disabled={state.busy}>Рабочая папка…</button>
       {workingDirectory && <span className="workspace-path" title={workingDirectory}>{workingDirectory}</span>}
@@ -373,21 +389,22 @@ function App() {
       </>}
     </div>
     <section className="input-panel" aria-label="Ввод программы">
-      <div className="input-panel-heading"><strong>ВВОД ПРОГРАММЫ</strong><span>Заранее подставляется в input() / cin; каждый запрос читает следующую строку.</span><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
+      <div className="input-panel-heading"><strong>ВВОД ПРОГРАММЫ</strong><span>Заранее подставляется в Python input(), C++ cin и Rust read_line().</span><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
       <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} placeholder={'Например:\nAda\n42'} rows={2} />
     </section>
-    <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language === 'cpp' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
+    <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language !== 'python' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
     <div className="workspace">
-      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : 'main.cpp · C++'}</span></div><Editor height="100%" language={state.language === 'python' ? 'python' : 'cpp'} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
+      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : state.language === 'cpp' ? 'main.cpp · C++' : 'main.rs · Rust'}</span></div><Editor height="100%" language={state.language} theme="vs-dark" value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
       <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
         <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
           {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
+          {state.history.length > 0 && <ExecutionMap history={state.history} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/ >}
           {viewed?.variables?.length ? <><Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/><h2>ЗНАЧЕНИЯ И СТРУКТУРЫ</h2><div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div></> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
-          {state.language === 'python' && <CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/>}
+          <CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/>
           <h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
         </div></section>
     </div>
-    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Перед каждой подсвеченной строкой записан снимок реального состояния Python.' : 'Снимки сделаны на остановках GDB до выполнения отмеченной строки; назад показывает сохранённое состояние.'}</small></section>
+    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Снимок сохраняется при входе в каждую строку Python; назад показывает запись, а не перемотку процесса.' : 'Снимки сохранены на остановках GDB; назад показывает записанное состояние.'}</small></section>
     <footer className="console"><div className="console-title">ВЫВОД ПРОГРАММЫ</div>{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения появится здесь.'}</pre></footer>
   </main>;
 }

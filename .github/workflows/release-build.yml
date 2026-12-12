@@ -11,7 +11,7 @@ on:
 jobs:
   windows-x64:
     name: Windows x64 installer
-    if: github.ref != 'refs/tags/v0.2.0-alpha.1'
+    if: ${{ !startsWith(github.ref, 'refs/tags/v0.2.0-alpha.') }}
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -44,7 +44,7 @@ jobs:
 
   linux-x64:
     name: Linux x64 packages
-    if: github.ref != 'refs/tags/v0.2.0-alpha.1'
+    if: ${{ !startsWith(github.ref, 'refs/tags/v0.2.0-alpha.') }}
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
@@ -92,7 +92,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub release
-    if: ${{ startsWith(github.ref, 'refs/tags/') && github.ref != 'refs/tags/v0.2.0-alpha.1' }}
+    if: ${{ startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/v0.2.0-alpha.') }}
     needs: [windows-x64, linux-x64]
     runs-on: ubuntu-latest
     permissions:
