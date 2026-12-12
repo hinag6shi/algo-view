@@ -1,21 +1,23 @@
 # Maintainer: algo-view contributors
 pkgname=algo-view
-pkgver=0.2.0.alpha.1
+pkgver=0.2.0.alpha.2
 pkgrel=1
-_upstreamver=0.1.0-alpha.3
-pkgdesc='Offline desktop application for visualizing real Python and C++ execution'
+_upstreamver=0.2.0-alpha.1
+pkgdesc='Offline desktop application for visualizing real Python, C++ and Rust execution'
 arch=('x86_64')
 url='https://github.com/hinag6shi/algo-view'
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'python')
 makedepends=('cargo' 'git' 'nodejs' 'npm')
-optdepends=('clang: compile C++ programs' 'gdb: debug C++ programs')
+optdepends=('clang: compile C++ programs' 'gdb: debug C++ and Rust programs' 'rust: compile Rust programs')
 source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/archive/refs/tags/v${_upstreamver}.tar.gz"
         'algo-view.desktop'
         'visualizations.patch')
-sha256sums=('b94185942a5841922a32cc161f29a0005f66588c021ab133ebe3d3fdab84187c'
+sha256sums=('389ae06cdb34b9e78251e00dfa7003d59ae36ec7568d6aeb2bd7acbee898d3fd'
             '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
-            '865436aa236d3a6c80095fd67e041a2982ece0b897f80b52976a713dc9608b81')
+            '5de38eb526e339050e614cd9f74584352d9772db1488132004f820c188a61490')
+
+options=('!debug')
 
 prepare() {
   cd "${srcdir}/${pkgname}-${_upstreamver}"
