@@ -1,40 +1,29 @@
 # Maintainer: algo-view contributors
 pkgname=algo-view
-pkgver=0.2.0.alpha.5
+pkgver=1.0.0
 pkgrel=1
-_upstreamver=0.2.0-alpha.3
 pkgdesc='Offline desktop application for visualizing real Python, C++ and Rust execution'
 arch=('x86_64')
 url='https://github.com/hinag6shi/algo-view'
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'python')
-makedepends=('cargo' 'git' 'nodejs' 'npm')
+makedepends=('cargo' 'nodejs' 'npm')
 optdepends=('clang: compile C++ programs' 'gdb: debug C++ and Rust programs' 'rust: compile Rust programs')
-source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/archive/refs/tags/v${_upstreamver}.tar.gz"
-        'algo-view.desktop'
-        'visualizations.patch')
-sha256sums=('eace63cf3d120d0dbcdf81d2e7d1ca473e459468d6227a5210d20e2d7fee0847'
-            '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
-            '5fa363783cb6227f862e6777820983976c8db4f8029cc646de555c3f228d946d')
+source=('algo-view.desktop')
+sha256sums=('0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549')
 
 options=('!debug')
 
-prepare() {
-  cd "${srcdir}/${pkgname}-${_upstreamver}"
-  git apply --unidiff-zero --check "${srcdir}/visualizations.patch"
-  git apply --unidiff-zero "${srcdir}/visualizations.patch"
-}
-
 build() {
-  cd "${srcdir}/${pkgname}-${_upstreamver}"
+  cd "${startdir}/../.."
   npm ci
   npm run build
-  export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }--remap-path-prefix=${srcdir}=."
+  export RUSTFLAGS="${RUSTFLAGS:+${RUSTFLAGS} }--remap-path-prefix=${PWD}=."
   cargo build --release --locked --package algo-view
 }
 
 package() {
-  cd "${srcdir}/${pkgname}-${_upstreamver}"
+  cd "${startdir}/../.."
   install -Dm755 target/release/algo-view "${pkgdir}/usr/bin/algo-view"
   install -Dm644 "${srcdir}/algo-view.desktop" \
     "${pkgdir}/usr/share/applications/algo-view.desktop"
