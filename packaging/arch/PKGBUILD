@@ -1,8 +1,8 @@
 # Maintainer: algo-view contributors
 pkgname=algo-view
-pkgver=0.2.0.alpha.3
+pkgver=0.2.0.alpha.4
 pkgrel=1
-_upstreamver=0.2.0-alpha.2
+_upstreamver=0.2.0-alpha.3
 pkgdesc='Offline desktop application for visualizing real Python, C++ and Rust execution'
 arch=('x86_64')
 url='https://github.com/hinag6shi/algo-view'
@@ -13,9 +13,9 @@ optdepends=('clang: compile C++ programs' 'gdb: debug C++ and Rust programs' 'ru
 source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/archive/refs/tags/v${_upstreamver}.tar.gz"
         'algo-view.desktop'
         'visualizations.patch')
-sha256sums=('f28869dcabd3fbb20ad4d49ebdb99d9b46a9fd7f27f79b356f1d352986e57c45'
+sha256sums=('eace63cf3d120d0dbcdf81d2e7d1ca473e459468d6227a5210d20e2d7fee0847'
             '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
-            '1e3f36c8a8cb5d0024ddd81263f5bacd34ed1ba8b9351f34d99b2831039582ad')
+            '8a50dcb2742b835f32334266218d6a918cb948cd1914aad0c9e496b94c1bd70e')
 
 options=('!debug')
 
