@@ -7,6 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
 import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, executionActivity, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
+import { analyzeRuntimePatterns } from './patterns';
 import { DEFAULT_CUSTOM_COLORS, THEME_PRESETS, deriveTheme, loadAppearance, saveAppearance, type ThemeBase } from './themes';
 import './style.css';
 
@@ -280,6 +281,18 @@ function ExecutionMap({ history, language, onSelect }: { history: Snapshot[]; la
   </section>;
 }
 
+function RuntimePatterns({ history }: { history: Snapshot[] }) {
+  if (!history.length) return null;
+  const patterns = analyzeRuntimePatterns(history);
+  return <section className="pattern-insights" aria-label="Паттерны выполнения">
+    <div className="pattern-insights-heading"><strong>ПАТТЕРНЫ ИЗ ТРАССЫ</strong><span>Выводы по изменениям состояния и стеку вызовов</span></div>
+    {patterns.length ? <div className="pattern-insights-grid">{patterns.map((pattern) => <article className="pattern-insight" key={pattern.id}>
+      <header><strong>{pattern.title}</strong><span className={pattern.confidence}>{pattern.confidence === 'strong' ? 'есть подтверждения' : 'возможная интерпретация'}</span></header>
+      <ul>{pattern.evidence.map((fact) => <li key={fact}>{fact}</li>)}</ul>
+    </article>)}</div> : <p className="pattern-insights-empty">В текущей записи пока недостаточно признаков для уверенного вывода.</p>}
+  </section>;
+}
+
 function App() {
   const state = useApp();
   const [appearance, setAppearance] = useState(loadAppearance);
@@ -434,7 +447,7 @@ function App() {
       <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
         <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
           {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
-          {state.history.length > 0 && <ExecutionMap history={state.history} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/ >}
+          {state.history.length > 0 && <><RuntimePatterns history={state.history.slice(0, state.cursor + 1)}/><ExecutionMap history={state.history.slice(0, state.cursor + 1)} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/ ></>}
           {viewed?.variables?.length ? <><Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/><h2>ЗНАЧЕНИЯ И СТРУКТУРЫ</h2><div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div></> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
           <CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/>
           <h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
