@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Palette } from 'lucide-react';
+import { Braces, Palette, Play } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
@@ -42,9 +42,9 @@ function remapBreakpointsForEdit(previous: string, next: string, breakpoints: Br
   }).sort((a, b) => a.line - b.line);
 }
 const useApp = create<State>((set) => ({
-  source: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n',
+  source: '',
   language: 'python',
-  sources: { python: 'values = [3, 5, 8]\ntotal = sum(values)\nprint(total)\n', cpp: '#include <iostream>\n\nint main() {\n    int values[3] = {3, 5, 8};\n    int sum = values[0] + values[1] + values[2];\n    std::cout << sum << std::endl;\n    return 0;\n}\n', rust: 'fn main() {\n    let mut values = vec![7_i32, 2, 5, 1, 4];\n\n    for index in 0..values.len() {\n        let smallest = (index..values.len())\n            .min_by_key(|&candidate| values[candidate])\n            .unwrap();\n        values.swap(index, smallest);\n    }\n\n    println!("{values:?}");\n}\n' },
+  sources: { python: '', cpp: '', rust: '' },
   breakpoints: { python: [], cpp: [], rust: [] }, adapter: 'Проверка среды…', current: null, history: [], cursor: 0, output: '', error: '', busy: false,
   setSource: (source) => set((state) => ({ source, sources: { ...state.sources, [state.language]: source }, breakpoints: { ...state.breakpoints, [state.language]: remapBreakpointsForEdit(state.source, source, state.breakpoints[state.language]) } })),
   setLanguage: (language) => set((state) => ({ language, source: state.sources[language], current: null, history: [], cursor: 0, output: '', error: '', adapter: 'Проверка среды…' })),
@@ -309,7 +309,11 @@ function App() {
     : THEME_PRESETS.find((theme) => theme.id === appearance.themeId)?.colors ?? DEFAULT_CUSTOM_COLORS,
   [appearance]);
   const themeVariables = useMemo(() => deriveTheme(activeTheme), [activeTheme]);
-  const themeStyle = themeVariables as CSSProperties;
+  const backgroundLuma = (Number.parseInt(activeTheme.background.slice(1, 3), 16) * 299 + Number.parseInt(activeTheme.background.slice(3, 5), 16) * 587 + Number.parseInt(activeTheme.background.slice(5, 7), 16) * 114) / 1000;
+  const themeStyle = { ...themeVariables, colorScheme: backgroundLuma > 145 ? 'light' : 'dark' } as CSSProperties;
+  const activeThemeName = appearance.themeId === 'custom'
+    ? 'Своя тема'
+    : THEME_PRESETS.find((theme) => theme.id === appearance.themeId)?.name ?? 'Полночь';
   const editorThemeName = `algo-view-${activeTheme.background.slice(1)}-${activeTheme.panel.slice(1)}-${activeTheme.accent.slice(1)}-${activeTheme.text.slice(1)}`;
   const viewed = state.history[state.cursor] ?? state.current;
   const viewedOutput = state.language === 'python' ? state.history.slice(0, state.cursor + 1).map((snapshot) => snapshot.output ?? '').join('') : state.output;
@@ -421,10 +425,10 @@ function App() {
     finally { setPlaying(false); useApp.getState().setBusy(false); }
   }
   return <main className="app" style={themeStyle}>
-    <header className="topbar"><div className="brand"><span className="mark">{'{ }'}</span><strong>algo-view</strong><span className="tag">Визуализация выполнения кода</span></div><div className="topbar-actions"><button className="theme-open" onClick={() => setThemeDialogOpen(true)} aria-haspopup="dialog" aria-expanded={themeDialogOpen}><Palette size={15}/>Внешний вид</button><div className="status">Локально · {state.adapter}</div></div></header>
+    <header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true"><Braces size={23} strokeWidth={2.6}/></span><strong>algo-view</strong><span className="tag">Визуализатор выполнения</span></div><div className="topbar-actions"><button className="theme-open" onClick={() => setThemeDialogOpen(true)} aria-haspopup="dialog" aria-expanded={themeDialogOpen} title="Настроить тему и цвета"><Palette size={16}/><span>Темы и цвета</span><span className="theme-current">{activeThemeName}</span></button><div className="status"><i aria-hidden="true"/>Локально · {state.adapter}</div></div></header>
     <div className="toolbar">
-      <label>Язык <select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as Language); }}><option value="python">Python</option>{!windowsBuild && <><option value="cpp">C++</option><option value="rust">Rust</option></>}</select></label>
-      <button className="primary" onClick={run} disabled={state.busy}>{state.language === 'python' ? 'Запустить и записать' : 'Запустить'}</button>
+      <label className="language-select"><span>ЯЗЫК</span><select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as Language); }}><option value="python">Python</option>{!windowsBuild && <><option value="cpp">C++</option><option value="rust">Rust</option></>}</select></label>
+      <button className="primary" onClick={run} disabled={state.busy || !state.source.trim()}><Play size={14} fill="currentColor"/>{state.language === 'python' ? 'Запустить и записать' : 'Запустить'}</button>
       <button onClick={chooseWorkingDirectory} disabled={state.busy}>Рабочая папка…</button>
       {workingDirectory && <span className="workspace-path" title={workingDirectory}>{workingDirectory}</span>}
       {state.language === 'python' ? <button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.busy || state.cursor >= state.history.length - 1}>Шаг →</button> : <>
@@ -438,12 +442,12 @@ function App() {
       </>}
     </div>
     <section className="input-panel" aria-label="Ввод программы">
-      <div className="input-panel-heading"><strong>ВВОД ПРОГРАММЫ</strong><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
+      <div className="input-panel-heading"><strong>СТАНДАРТНЫЙ ВВОД</strong><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
       <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} rows={2} />
     </section>
     <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language !== 'python' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
     <div className="workspace">
-      <section className="editor-pane"><div className="pane-heading">КОД <span>{state.language === 'python' ? 'main.py · Python' : state.language === 'cpp' ? 'main.cpp · C++' : 'main.rs · Rust'}</span></div><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 } }} /></section>
+      <section className="editor-pane"><div className="pane-heading"><span className="pane-title">РЕДАКТОР</span><span className="file-name">{state.language === 'python' ? 'main.py' : state.language === 'cpp' ? 'main.cpp' : 'main.rs'}</span></div><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 }, wordWrap: 'off', renderLineHighlight: 'line', lineNumbersMinChars: 3, contextmenu: true }} /></section>
       <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
         <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
           {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
@@ -457,8 +461,8 @@ function App() {
     <footer className="console"><div className="console-title">ВЫВОД ПРОГРАММЫ</div>{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения появится здесь.'}</pre></footer>
     {themeDialogOpen && <div className="theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setThemeDialogOpen(false); }}>
       <section className="theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-dialog-title">
-        <div className="theme-dialog-head"><h2 id="theme-dialog-title">Внешний вид</h2><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
-        <p>Готовые темы</p>
+        <div className="theme-dialog-head"><div><span className="dialog-eyebrow">НАСТРОЙКИ ИНТЕРФЕЙСА</span><h2 id="theme-dialog-title">Темы и цвета</h2></div><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
+        <p>Выберите готовую тему</p>
         <div className="theme-preset-grid">{THEME_PRESETS.map((preset) => <button key={preset.id} className="theme-preset" aria-pressed={appearance.themeId === preset.id} onClick={() => setAppearance((current) => ({ ...current, themeId: preset.id }))}>
           <span className="theme-swatches" aria-hidden="true"><i style={{ background: preset.colors.background }}/><i style={{ background: preset.colors.panel }}/><i style={{ background: preset.colors.accent }}/></span><span className="theme-preset-name">{preset.name}</span>
         </button>)}<button className="theme-preset" aria-pressed={appearance.themeId === 'custom'} onClick={() => setAppearance((current) => ({ ...current, themeId: 'custom' }))}>
