@@ -2,7 +2,7 @@ name: Alpha release (Arch + Windows)
 
 on:
   push:
-    tags: ['v0.2.0-alpha.4']
+    tags: ['v0.2.0-alpha.5']
 
 permissions:
   contents: write
@@ -32,7 +32,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: algo-view-arch-x86_64
-          path: packaging/arch/algo-view-0.2.0.alpha.4-1-x86_64.pkg.tar.zst
+          path: packaging/arch/algo-view-0.2.0.alpha.5-1-x86_64.pkg.tar.zst
           if-no-files-found: error
           retention-days: 30
 

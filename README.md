@@ -2,7 +2,7 @@
 
 An offline desktop visualizer for real program execution. It records source lines, variables, structures, calls and program output so you can replay execution on a timeline. Python is supported on Windows and Linux; C++ and Rust are supported on Linux when their compiler and GDB adapters are installed.
 
-Programs can read prefilled standard input from the **Ввод программы** field (`input()` in Python, `std::cin` in C++, `read_line()` in Rust). Select a working folder to let programs read relative files from it; a UTF-8 input file inside that folder can also be loaded into stdin. Input is supplied before execution starts, so this is not a live interactive terminal. The selected folder is a working directory, not a filesystem sandbox.
+Programs can read prefilled standard input from the **Стандартный ввод** field (`input()` in Python, `std::cin` in C++, `read_line()` in Rust). Select a working folder to let programs read relative files from it; a UTF-8 input file inside that folder can also be loaded into stdin. Input is supplied before execution starts, so this is not a live interactive terminal. The selected folder is a working directory, not a filesystem sandbox.
 
 Recorded numeric arrays are shown as bars with changed-cell and likely index-variable hints; numeric matrices, categorical sequences and maps have dedicated views. Common adjacency maps (including Rust `HashMap<String, Vec<_>>` shapes), edge lists, endpoint records and references between Python objects are shown as graphs. Object references can form tree or linked-list layouts, heap-like arrays can be shown by their array indices, and function frames form a call tree. A source activity map shows how often captured execution stopped on each line and how many values changed between snapshots. These are views of recorded runtime data; inferred structure is not treated as proof of algorithm intent. The regular inspector remains available, and truncated snapshots are marked.
 
@@ -16,11 +16,11 @@ Requires Rust, GTK/WebKit2GTK 4.1, Node.js and Python 3. Run `npm ci` once, then
 
 ## Download a release
 
-Download packages from the [GitHub Releases](https://github.com/hinag6shi/algo-view/releases) page. Release packages are built by GitHub Actions. The `v0.2.0-alpha.4` GitHub Actions prerelease contains an Arch Linux x86_64 package and a Windows x64 NSIS installer. These are alpha builds; expect missing features and report problems through GitHub Issues.
+Download packages from the [GitHub Releases](https://github.com/hinag6shi/algo-view/releases) page. Release packages are built by GitHub Actions. The `v0.2.0-alpha.5` GitHub Actions prerelease contains an Arch Linux x86_64 package and a Windows x64 NSIS installer. These are alpha builds; expect missing features and report problems through GitHub Issues.
 
 ## Windows
 
-Download the `*-setup.exe` installer from the `v0.2.0-alpha.4` GitHub Release and run it. Python 3 is installed separately for Python execution.
+Download the `*-setup.exe` installer from the `v0.2.0-alpha.5` GitHub Release and run it. Python 3 is installed separately for Python execution.
 
 ## Build on Linux
 
@@ -35,10 +35,10 @@ The AppImage and `.deb` files are written under `target/release/bundle/`.
 
 ## Arch Linux
 
-The Arch package for `v0.2.0-alpha.4` is built by GitHub Actions. Download its `.pkg.tar.zst` asset from Releases, then install it with:
+The Arch package for `v0.2.0-alpha.5` is built by GitHub Actions. Download its `.pkg.tar.zst` asset from Releases, then install it with:
 
 ```bash
-sudo pacman -U algo-view-0.2.0.alpha.4-1-x86_64.pkg.tar.zst
+sudo pacman -U algo-view-0.2.0.alpha.5-1-x86_64.pkg.tar.zst
 ```
 
 The corresponding `PKGBUILD` is under `packaging/arch/` for reproducible local builds.

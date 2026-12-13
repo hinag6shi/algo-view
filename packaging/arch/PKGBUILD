@@ -1,6 +1,6 @@
 # Maintainer: algo-view contributors
 pkgname=algo-view
-pkgver=0.2.0.alpha.4
+pkgver=0.2.0.alpha.5
 pkgrel=1
 _upstreamver=0.2.0-alpha.3
 pkgdesc='Offline desktop application for visualizing real Python, C++ and Rust execution'
@@ -15,14 +15,14 @@ source=("${pkgname}-${_upstreamver}::https://github.com/hinag6shi/algo-view/arch
         'visualizations.patch')
 sha256sums=('eace63cf3d120d0dbcdf81d2e7d1ca473e459468d6227a5210d20e2d7fee0847'
             '0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549'
-            '8a50dcb2742b835f32334266218d6a918cb948cd1914aad0c9e496b94c1bd70e')
+            '5fa363783cb6227f862e6777820983976c8db4f8029cc646de555c3f228d946d')
 
 options=('!debug')
 
 prepare() {
   cd "${srcdir}/${pkgname}-${_upstreamver}"
-  git apply --check "${srcdir}/visualizations.patch"
-  git apply "${srcdir}/visualizations.patch"
+  git apply --unidiff-zero --check "${srcdir}/visualizations.patch"
+  git apply --unidiff-zero "${srcdir}/visualizations.patch"
 }
 
 build() {
