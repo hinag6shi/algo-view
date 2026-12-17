@@ -6,6 +6,7 @@ export type Variable = {
 export type Snapshot = {
   status: 'stopped' | 'terminated' | 'disconnected';
   reason?: string; frames?: Frame[]; variables?: Variable[]; variablesTruncated?: boolean; output?: string;
+  traceTruncated?: boolean; traceLimit?: number;
   breakpoints?: Array<{ line: number; verified: boolean; message?: string }>;
   error?: string;
 };

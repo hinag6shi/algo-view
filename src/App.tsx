@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Braces, Check, ChevronDown, ChevronUp, Gauge, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
+import { Activity, Braces, Check, ChevronDown, ChevronUp, Gauge, GitBranch, Network, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -113,7 +113,7 @@ const useApp = create<State>((set) => ({
     const history = appendSnapshot(state.history, snapshot);
     return { current: snapshot, history, cursor: Math.max(0, history.length - 1), output: state.output + (snapshot.output ?? ''), error: '' };
   }),
-  setTrace: (snapshots) => set({ current: snapshots.at(-1) ?? null, history: snapshots, cursor: 0, output: snapshots.map((snapshot) => snapshot.output ?? '').join(''), error: '' }),
+  setTrace: (snapshots) => set({ current: snapshots.at(-1) ?? null, history: snapshots, cursor: Math.max(0, snapshots.length - (snapshots.at(-1)?.status === 'terminated' ? 2 : 1)), output: snapshots.map((snapshot) => snapshot.output ?? '').join(''), error: '' }),
   setCursor: (cursor) => set((state) => ({ cursor: Math.min(Math.max(0, cursor), Math.max(0, state.history.length - 1)) })),
   setError: (error) => set({ error }), setBusy: (busy) => set({ busy }),
 }));
@@ -411,6 +411,8 @@ function App() {
   const [workingDirectory, setWorkingDirectory] = useState<string | null>(null);
   const [layout, setLayout] = useState(loadWorkspaceLayout);
   const [windowMenuOpen, setWindowMenuOpen] = useState(false);
+  const [windowMenuPosition, setWindowMenuPosition] = useState({ top: 0, left: 0 });
+  const windowPickerRef = useRef<HTMLDivElement | null>(null);
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [languageMenuPosition, setLanguageMenuPosition] = useState({ top: 0, left: 0 });
   const languagePickerRef = useRef<HTMLDivElement | null>(null);
@@ -437,7 +439,7 @@ function App() {
     : THEME_PRESETS.find((theme) => theme.id === appearance.themeId)?.name ?? 'Полночь';
   const editorThemeName = `algo-view-${activeTheme.background.slice(1)}-${activeTheme.panel.slice(1)}-${activeTheme.accent.slice(1)}-${activeTheme.text.slice(1)}`;
   const viewed = state.history[state.cursor] ?? state.current;
-  const viewedOutput = state.language === 'python' ? state.history.slice(0, state.cursor + 1).map((snapshot) => snapshot.output ?? '').join('') : state.output;
+  const viewedOutput = state.output;
   const viewedError = state.language === 'python' ? viewed?.error : state.error;
   const live = state.current?.status === 'stopped';
   const breakpoints = state.breakpoints[state.language];
@@ -509,6 +511,22 @@ function App() {
     const open = layout.openWorkspaceTabs.includes(workspaceTab);
     if (open) closeWorkspaceTab(workspaceTab);
     else selectWorkspaceTab(workspaceTab);
+  }
+
+  function toggleWindowMenu() {
+    if (windowMenuOpen) {
+      setWindowMenuOpen(false);
+      return;
+    }
+    const bounds = windowPickerRef.current?.getBoundingClientRect();
+    if (bounds) {
+      const menuWidth = 286;
+      setWindowMenuPosition({
+        top: bounds.bottom + 6,
+        left: Math.max(8, Math.min(bounds.right - menuWidth, window.innerWidth - menuWidth - 8)),
+      });
+    }
+    setWindowMenuOpen(true);
   }
 
   function toggleLanguageMenu() {
@@ -586,6 +604,25 @@ function App() {
     }
     event.preventDefault();
   }
+
+  useEffect(() => {
+    if (!windowMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!windowPickerRef.current?.contains(event.target as Node)) setWindowMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setWindowMenuOpen(false);
+        windowPickerRef.current?.querySelector('button')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [windowMenuOpen]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => localStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify(layout)), 150);
@@ -746,6 +783,21 @@ function App() {
     return () => decoration.clear();
   }, [editor, executionLine]);
 
+  useEffect(() => {
+    const editorElement = editor?.getDomNode();
+    if (!editor || !editorElement) return;
+    const selectAllCode = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a' || !editor.hasTextFocus()) return;
+      const model = editor.getModel();
+      if (!model) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      editor.setSelection(model.getFullModelRange());
+    };
+    editorElement.addEventListener('keydown', selectAllCode, true);
+    return () => editorElement.removeEventListener('keydown', selectAllCode, true);
+  }, [editor]);
+
   async function run() {
     state.beginRun(); state.setBusy(true);
     try {
@@ -823,12 +875,16 @@ function App() {
         <button onClick={() => control('stepOut')} disabled={state.busy || !live}>Выйти</button>
         <button onClick={() => control('disconnect')} disabled={state.busy || !state.current}>Завершить</button>
       </>}
-      <button className="dock-open" onClick={() => updateLayout({ dockVisible: true, dockCollapsed: false })} aria-expanded={layout.dockVisible} title="Показать нижнюю панель"><PanelBottom size={14}/>Панель</button>
-      <button className="window-menu-trigger" onClick={() => setWindowMenuOpen((open) => !open)} aria-expanded={windowMenuOpen} aria-haspopup="true"><PanelsTopLeft size={14}/>Окна</button>
-      {windowMenuOpen && <div className="window-menu" role="group" aria-label="Видимость окон"><strong>ОКНА И ПАНЕЛИ</strong>
-        {([['overview', 'Обзор'], ['structures', 'Структуры'], ['variables', 'Переменные'], ['calls', 'Вызовы']] as Array<[WorkspaceTab, string]>).map(([tab, label]) => <label key={tab}><input type="checkbox" checked={layout.openWorkspaceTabs.includes(tab)} onChange={() => toggleWorkspaceTab(tab)}/>{label}</label>)}
-        <label><input type="checkbox" checked={layout.dockVisible} onChange={(event) => updateLayout({ dockVisible: event.target.checked, dockCollapsed: false })}/>Нижняя панель</label><button className="window-menu-close" onClick={() => setWindowMenuOpen(false)}>Готово</button>
-      </div>}
+      <div className="window-picker" ref={windowPickerRef}>
+        <button className={`window-menu-trigger ${windowMenuOpen ? 'open' : ''}`} onClick={toggleWindowMenu} aria-expanded={windowMenuOpen} aria-haspopup="true"><span className="window-menu-trigger-icon"><PanelsTopLeft size={15}/></span><span>Окна</span><ChevronDown size={13} className={windowMenuOpen ? 'open' : ''}/></button>
+        {windowMenuOpen && <div className="window-menu" role="group" aria-label="Видимость окон" style={{ top: windowMenuPosition.top, left: windowMenuPosition.left }}>
+          <div className="window-menu-heading"><span className="window-menu-heading-icon"><PanelsTopLeft size={16}/></span><span><strong>РАБОЧЕЕ ПРОСТРАНСТВО</strong><small>Показывать или скрывать панели</small></span><button aria-label="Закрыть меню окон" onClick={() => setWindowMenuOpen(false)}><X size={14}/></button></div>
+          <div className="window-menu-section">ПАНЕЛИ СОСТОЯНИЯ</div>
+          {([['overview', 'Обзор', 'Ход и карта выполнения', Activity], ['structures', 'Структуры', 'Графы и коллекции', Network], ['variables', 'Переменные', 'Значения текущего шага', Braces], ['calls', 'Вызовы', 'Стек и дерево вызовов', GitBranch]] as Array<[WorkspaceTab, string, string, typeof Activity]>).map(([tab, label, description, Icon]) => <label className="window-menu-item" key={tab}><span className={`window-menu-item-icon ${tab}`}><Icon size={15}/></span><span className="window-menu-item-copy"><strong>{label}</strong><small>{description}</small></span><input type="checkbox" checked={layout.openWorkspaceTabs.includes(tab)} onChange={() => toggleWorkspaceTab(tab)}/></label>)}
+          <div className="window-menu-section bottom">НИЖНЯЯ ОБЛАСТЬ</div>
+          <label className="window-menu-item"><span className="window-menu-item-icon dock"><PanelBottom size={15}/></span><span className="window-menu-item-copy"><strong>Вывод и терминал</strong><small>Консоль программы и shell</small></span><input type="checkbox" checked={layout.dockVisible} onChange={(event) => updateLayout({ dockVisible: event.target.checked, dockCollapsed: false })}/></label>
+        </div>}
+      </div>
     </div>
     <section className="input-panel" aria-label="Ввод программы">
       <div className="input-panel-heading"><strong>СТАНДАРТНЫЙ ВВОД</strong><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
@@ -876,7 +932,7 @@ function App() {
           <div className="dock-actions">{layout.dockTab === 'terminal' && <><span className={`terminal-status ${terminalStatus}`}>{terminalStatus === 'running' ? 'работает' : terminalStatus === 'starting' ? 'запуск…' : terminalStatus === 'exited' ? 'завершён' : 'не запущен'}</span>{terminalStatus === 'running' && <button className="terminal-stop" onClick={() => void stopTerminal()} title="Завершить сеанс терминала">Стоп</button>}{terminalStatus === 'exited' && <button onClick={() => { terminalRef.current?.clear(); void startTerminal(); }} title="Перезапустить терминал" aria-label="Перезапустить терминал"><RotateCw size={14}/></button>}</>}<button onClick={() => updateLayout({ dockCollapsed: !layout.dockCollapsed })} title={layout.dockCollapsed ? 'Развернуть панель' : 'Свернуть панель'} aria-label={layout.dockCollapsed ? 'Развернуть панель' : 'Свернуть панель'}>{layout.dockCollapsed ? <ChevronUp size={15}/> : <ChevronDown size={15}/>}</button><button onClick={() => updateLayout({ dockVisible: false })} title="Закрыть нижнюю панель" aria-label="Закрыть нижнюю панель"><X size={15}/></button></div>
         </header>
         <div className={`dock-content ${layout.dockCollapsed ? 'collapsed' : ''}`}>
-          <div id="dock-output" role="tabpanel" className={`dock-panel-body ${layout.dockTab === 'output' ? 'active' : ''}`} aria-hidden={layout.dockTab !== 'output'}><div className="output-scroll">{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения программы появится здесь.'}</pre></div></div>
+          <div id="dock-output" role="tabpanel" className={`dock-panel-body ${layout.dockTab === 'output' ? 'active' : ''}`} aria-hidden={layout.dockTab !== 'output'}><div className="output-scroll">{state.current?.traceTruncated && <pre className="trace-notice">В истории показаны первые {state.current.traceLimit ?? 300} снимков. Программа продолжила выполнение; итоговый вывод сохранён.</pre>}{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения программы появится здесь.'}</pre></div></div>
           <div id="dock-terminal" role="tabpanel" className={`dock-panel-body terminal-panel ${layout.dockTab === 'terminal' ? 'active' : ''}`} aria-hidden={layout.dockTab !== 'terminal'}><div className="terminal-host" ref={terminalHostRef}/></div>
         </div>
       </section>

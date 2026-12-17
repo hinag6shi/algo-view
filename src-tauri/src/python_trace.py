@@ -15,8 +15,11 @@ MAX_NODES_PER_SNAPSHOT = 320
 MAX_CHILDREN = 64
 MAX_DEPTH = 5
 steps = 0
+execution_steps = 0
+trace_truncated = False
 last_output = 0
 breakpoints = {}
+MAX_EXECUTION_STEPS = 100_000
 
 
 class OutputCapture:
@@ -153,12 +156,15 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
         trace_file.flush()
 
     def on_trace(frame, event, arg):
-        global steps
+        global steps, execution_steps, trace_truncated
         if event != "line" or pathlib.Path(frame.f_code.co_filename).resolve() != SOURCE:
             return on_trace
-        if steps >= LIMIT:
+        execution_steps += 1
+        if execution_steps > MAX_EXECUTION_STEPS:
             raise TraceLimit()
-        steps += 1
+        if steps >= LIMIT:
+            trace_truncated = True
+            return on_trace
         if breakpoints and frame.f_lineno not in breakpoints:
             return on_trace
         if frame.f_lineno in breakpoints and breakpoints[frame.f_lineno] is not None:
@@ -167,6 +173,7 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
                     return on_trace
             except BaseException as exc:
                 raise ValueError(f"Ошибка условия точки останова в строке {frame.f_lineno}: {exc}") from exc
+        steps += 1
         locals_view = []
         budget = [MAX_NODES_PER_SNAPSHOT]
         seen = set()
@@ -201,9 +208,10 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
         sys.settrace(on_trace)
         exec(code, globals_view)
     except TraceLimit:
-        error = f"Запись остановлена после {LIMIT} шагов."
+        error = f"Выполнение остановлено после {MAX_EXECUTION_STEPS} строковых событий трассировки."
     except BaseException:
         error = "".join(traceback.format_exception(*sys.exc_info()))[-8192:]
     finally:
         sys.settrace(None)
-        emit({"status": "terminated", "output": output.delta(), "error": error})
+        emit({"status": "terminated", "output": output.delta(), "error": error,
+              "traceTruncated": trace_truncated, "traceLimit": LIMIT})

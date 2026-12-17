@@ -182,10 +182,43 @@ mod tests {
                 .count(),
             10
         );
+        assert_eq!(snapshots.last().unwrap()["traceTruncated"], true);
         assert!(snapshots.last().unwrap()["error"]
             .as_str()
             .unwrap()
-            .contains("10"));
+            .contains("100000"));
+    }
+
+    #[test]
+    fn finishes_insertion_sort_after_snapshot_limit() {
+        let source = r#"def insertion_sort(arr: list[int]) -> list[int]:
+    for i in range(1, len(arr)):
+        current = arr[i]
+        j = i - 1
+        while j >= 0 and arr[j] > current:
+            arr[j + 1] = arr[j]
+            j -= 1
+        arr[j + 1] = current
+    return arr
+
+raw = input("Введите числа через пробел: ")
+nums = [int(x) for x in raw.split()]
+print("Результат:", insertion_sort(nums))
+"#;
+        let input = "44 38 37 29 28 10 10 9 8 6 5 4 3 2 2 1 1 1 0\n";
+        let result = capture(source.into(), 300, vec![], input.into(), None).unwrap();
+        let snapshots = result["snapshots"].as_array().unwrap();
+        let output = snapshots
+            .iter()
+            .filter_map(|snapshot| snapshot["output"].as_str())
+            .collect::<String>();
+
+        assert_eq!(snapshots.last().unwrap()["traceTruncated"], true);
+        assert_eq!(snapshots.last().unwrap()["error"], Value::Null);
+        assert!(output.contains("Введите числа через пробел: 44 38 37 29"));
+        assert!(output.ends_with(
+            "Результат: [0, 1, 1, 1, 2, 2, 3, 4, 5, 6, 8, 9, 10, 10, 28, 29, 37, 38, 44]\n"
+        ));
     }
 
     #[test]
