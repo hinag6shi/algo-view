@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Braces, ChevronDown, ChevronUp, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
+import { Braces, Check, ChevronDown, ChevronUp, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -403,6 +403,9 @@ function App() {
   const [workingDirectory, setWorkingDirectory] = useState<string | null>(null);
   const [layout, setLayout] = useState(loadWorkspaceLayout);
   const [windowMenuOpen, setWindowMenuOpen] = useState(false);
+  const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
+  const [languageMenuPosition, setLanguageMenuPosition] = useState({ top: 0, left: 0 });
+  const languagePickerRef = useRef<HTMLDivElement | null>(null);
   const [terminalStatus, setTerminalStatus] = useState<'idle' | 'starting' | 'running' | 'exited'>('idle');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const terminalHostRef = useRef<HTMLDivElement | null>(null);
@@ -427,6 +430,14 @@ function App() {
   const viewedError = state.language === 'python' ? viewed?.error : state.error;
   const live = state.current?.status === 'stopped';
   const breakpoints = state.breakpoints[state.language];
+  const languageOptions: Array<{ id: Language; name: string; detail: string; badge: string }> = [
+    { id: 'python', name: 'Python', detail: 'Встроенная трассировка', badge: 'Py' },
+    ...(!windowsBuild ? [
+      { id: 'cpp' as const, name: 'C++', detail: 'clang++ · GDB DAP', badge: 'C++' },
+      { id: 'rust' as const, name: 'Rust', detail: 'rustc · rust-gdb', badge: 'Rs' },
+    ] : []),
+  ];
+  const selectedLanguage = languageOptions.find((language) => language.id === state.language) ?? languageOptions[0];
   const changed = viewed ? changedNames(state.history[state.cursor - 1], viewed) : new Set<string>();
 
   function updateLayout(patch: Partial<WorkspaceLayout>) {
@@ -488,6 +499,23 @@ function App() {
     else selectWorkspaceTab(workspaceTab);
   }
 
+  function toggleLanguageMenu() {
+    if (languageMenuOpen) {
+      setLanguageMenuOpen(false);
+      return;
+    }
+    const bounds = languagePickerRef.current?.getBoundingClientRect();
+    if (bounds) setLanguageMenuPosition({ top: bounds.bottom + 6, left: bounds.left });
+    setLanguageMenuOpen(true);
+  }
+
+  function chooseLanguage(language: Language) {
+    setReplaying(false);
+    state.setLanguage(language);
+    setLanguageMenuOpen(false);
+    requestAnimationFrame(() => languagePickerRef.current?.querySelector('button')?.focus());
+  }
+
   function startSplitterDrag(event: ReactPointerEvent<HTMLDivElement>, mode: 'columns' | 'dock') {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -529,6 +557,25 @@ function App() {
     const timer = window.setTimeout(() => localStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify(layout)), 150);
     return () => window.clearTimeout(timer);
   }, [layout]);
+
+  useEffect(() => {
+    if (!languageMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!languagePickerRef.current?.contains(event.target as Node)) setLanguageMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLanguageMenuOpen(false);
+        languagePickerRef.current?.querySelector('button')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [languageMenuOpen]);
 
   useEffect(() => {
     const host = terminalHostRef.current;
@@ -714,7 +761,18 @@ function App() {
   return <main className="app" style={themeStyle}>
     <header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true"><Braces size={23} strokeWidth={2.6}/></span><strong>algo-view</strong><span className="tag">Визуализатор выполнения</span></div><div className="topbar-actions"><button className="theme-open" onClick={() => setThemeDialogOpen(true)} aria-haspopup="dialog" aria-expanded={themeDialogOpen} title="Настроить тему и цвета"><Palette size={16}/><span>Темы и цвета</span><span className="theme-current">{activeThemeName}</span></button><div className="status"><i aria-hidden="true"/>Локально · {state.adapter}</div></div></header>
     <div className="toolbar">
-      <label className="language-select"><span>ЯЗЫК</span><select value={state.language} disabled={state.busy} onChange={(event) => { setReplaying(false); state.setLanguage(event.target.value as Language); }}><option value="python">Python</option>{!windowsBuild && <><option value="cpp">C++</option><option value="rust">Rust</option></>}</select></label>
+      <div className="language-picker" ref={languagePickerRef}>
+        <button className="language-picker-trigger" onClick={toggleLanguageMenu} disabled={state.busy} aria-haspopup="menu" aria-expanded={languageMenuOpen} aria-label={`Язык программы: ${selectedLanguage.name}`}>
+          <span className={`language-badge ${selectedLanguage.id}`}>{selectedLanguage.badge}</span>
+          <span className="language-picker-copy"><small>ЯЗЫК</small><strong>{selectedLanguage.name}</strong></span>
+          <ChevronDown size={14} className={languageMenuOpen ? 'language-chevron open' : 'language-chevron'}/>
+        </button>
+        {languageMenuOpen && <div className="language-menu" role="menu" aria-label="Выбрать язык" style={{ top: languageMenuPosition.top, left: languageMenuPosition.left }}>
+          {languageOptions.map((language) => <button key={language.id} role="menuitemradio" aria-checked={state.language === language.id} className={state.language === language.id ? 'selected' : ''} onClick={() => chooseLanguage(language.id)}>
+            <span className={`language-badge ${language.id}`}>{language.badge}</span><span className="language-option-copy"><strong>{language.name}</strong><small>{language.detail}</small></span>{state.language === language.id && <Check size={15} className="language-check"/>}
+          </button>)}
+        </div>}
+      </div>
       <button className="primary" onClick={run} disabled={state.busy || !state.source.trim()}><Play size={14} fill="currentColor"/>{state.language === 'python' ? 'Запустить и записать' : 'Запустить'}</button>
       <button onClick={chooseWorkingDirectory} disabled={state.busy}>Рабочая папка…</button>
       {workingDirectory && <span className="workspace-path" title={workingDirectory}>{workingDirectory}</span>}
