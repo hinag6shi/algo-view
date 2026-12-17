@@ -13,6 +13,7 @@ The app runs programs on your computer. It does not need a web server or a remot
 - See a source activity profile built from captured execution events.
 - Set ordinary or conditional breakpoints. Python records matching trace snapshots while the program runs to completion; C++ and Rust use debugger stops.
 - Provide prefilled standard input, choose a working directory, and load a UTF-8 input file from that directory.
+- Use a built-in local shell terminal alongside the program output. Close individual inspector panels or restore them from **Окна**; resize the editor and bottom dock, and keep the layout between launches.
 - Stay offline at runtime, with the compiler, interpreter, and debugger installed on your system.
 
 Visual views are inferred from captured runtime values. They are useful ways to inspect data, not proof of what algorithm the program implements. Values that do not fit a visual view remain available in the regular inspector.
@@ -49,6 +50,7 @@ sudo pacman -S rust gdb    # Rust
 2. Write or paste a program into the editor. Add standard input or choose a working directory if your program needs them.
 3. Start the run to record execution. The source, captured values, call frames, and output appear in the workspace.
 4. Use the timeline to review recorded states and compare values as they change.
+5. Switch the inspector tabs to focus on structures, variables, or call frames. Close tabs with **×** and restore them from **Окна**. Open the bottom terminal tab for a local shell, or resize, collapse, and close the dock as needed.
 
 Python records line events while the program runs to completion. C++ and Rust use GDB and stop at debugger events.
 
@@ -87,7 +89,7 @@ The NSIS installer is written to `target\x86_64-pc-windows-msvc\release\bundle\n
 ## Current limitations
 
 - Windows currently supports Python only; C++ and Rust execution are available on Linux.
-- Standard input is provided before a run. Programs cannot request live interactive input from the app.
+- Standard input is provided before a run. The built-in terminal is a separate local shell; programs cannot request live interactive input from the app.
 - Python breakpoint conditions select which trace states are recorded, but do not pause the running Python process. C++ and Rust breakpoints stop in GDB.
 - Timeline navigation replays saved states; it does not provide reverse execution.
 - Source editing is available in the app, but opening and saving source files or projects is not implemented yet.

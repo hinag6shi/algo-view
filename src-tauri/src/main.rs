@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod debug;
 mod python_trace;
+mod terminal;
 use debug::SessionManager;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{AppHandle, State};
+use terminal::TerminalManager;
 
 #[cfg(not(windows))]
 fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
@@ -173,6 +175,44 @@ fn canonical_workspace(path: &str) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
+fn terminal_start(
+    app: AppHandle,
+    state: State<'_, TerminalManager>,
+    working_directory: Option<String>,
+    columns: u16,
+    rows: u16,
+) -> Result<u64, String> {
+    let working_directory = working_directory
+        .map(|path| canonical_workspace(&path).map(|path| path.to_string_lossy().into_owned()))
+        .transpose()?;
+    state.start(app, working_directory, columns, rows)
+}
+
+#[tauri::command]
+fn terminal_write(
+    state: State<'_, TerminalManager>,
+    session_id: u64,
+    data: String,
+) -> Result<(), String> {
+    state.write(session_id, data)
+}
+
+#[tauri::command]
+fn terminal_resize(
+    state: State<'_, TerminalManager>,
+    session_id: u64,
+    columns: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state.resize(session_id, columns, rows)
+}
+
+#[tauri::command]
+fn terminal_stop(state: State<'_, TerminalManager>, session_id: u64) -> Result<(), String> {
+    state.stop(session_id)
+}
+
+#[tauri::command]
 async fn debug_control(state: State<'_, SessionManager>, command: String) -> Result<Value, String> {
     #[cfg(windows)]
     {
@@ -192,12 +232,17 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(SessionManager::default())
+        .manage(TerminalManager::default())
         .invoke_handler(tauri::generate_handler![
             adapter_status,
             read_stdin_file,
             trace_python,
             start_debug,
-            debug_control
+            debug_control,
+            terminal_start,
+            terminal_write,
+            terminal_resize,
+            terminal_stop
         ])
         .run(tauri::generate_context!())
         .expect("failed to run algo-view");

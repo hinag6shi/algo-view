@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Braces, Palette, Play } from 'lucide-react';
+import { Braces, ChevronDown, ChevronUp, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { create } from 'zustand';
+import { FitAddon } from '@xterm/addon-fit';
+import { Terminal } from '@xterm/xterm';
 import { appendSnapshot, callTree, changedCollectionIndices, changedGraphEdges, changedMatrixCells, changedNames, changedSequenceIndices, displayScalar, executionActivity, isSequence, visualizationCandidates, type CallTreeNode, type InferredGraph, type Snapshot, type Variable } from './trace';
 import { analyzeRuntimePatterns } from './patterns';
 import { DEFAULT_CUSTOM_COLORS, THEME_PRESETS, deriveTheme, loadAppearance, saveAppearance, type ThemeBase } from './themes';
 import './style.css';
+import '@xterm/xterm/css/xterm.css';
 
 (self as Window & { MonacoEnvironment?: { getWorker: () => Worker } }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 loader.config({ monaco });
@@ -25,6 +29,49 @@ type State = {
   setError: (error: string) => void; setBusy: (busy: boolean) => void;
 };
 type Breakpoint = { line: number; condition: string; enabled: boolean; verified?: boolean; verificationMessage?: string };
+type WorkspaceTab = 'overview' | 'structures' | 'variables' | 'calls';
+type DockTab = 'output' | 'terminal';
+type WorkspaceLayout = {
+  editorRatio: number;
+  dockHeight: number;
+  dockVisible: boolean;
+  dockCollapsed: boolean;
+  dockTab: DockTab;
+  workspaceTab: WorkspaceTab;
+  openWorkspaceTabs: WorkspaceTab[];
+};
+
+const WORKSPACE_LAYOUT_KEY = 'algo-view.workspace-layout.v1';
+const DEFAULT_WORKSPACE_LAYOUT: WorkspaceLayout = {
+  editorRatio: 0.7,
+  dockHeight: 160,
+  dockVisible: true,
+  dockCollapsed: false,
+  dockTab: 'output',
+  workspaceTab: 'overview',
+  openWorkspaceTabs: ['overview', 'structures', 'variables', 'calls'],
+};
+
+function loadWorkspaceLayout(): WorkspaceLayout {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WORKSPACE_LAYOUT_KEY) ?? 'null') as Partial<WorkspaceLayout> | null;
+    if (!saved) return DEFAULT_WORKSPACE_LAYOUT;
+    return {
+      editorRatio: typeof saved.editorRatio === 'number' ? Math.min(0.8, Math.max(0.4, saved.editorRatio)) : DEFAULT_WORKSPACE_LAYOUT.editorRatio,
+      dockHeight: typeof saved.dockHeight === 'number' ? Math.min(500, Math.max(112, saved.dockHeight)) : DEFAULT_WORKSPACE_LAYOUT.dockHeight,
+      dockVisible: typeof saved.dockVisible === 'boolean' ? saved.dockVisible : DEFAULT_WORKSPACE_LAYOUT.dockVisible,
+      dockCollapsed: typeof saved.dockCollapsed === 'boolean' ? saved.dockCollapsed : DEFAULT_WORKSPACE_LAYOUT.dockCollapsed,
+      dockTab: saved.dockTab === 'terminal' ? 'terminal' : 'output',
+      workspaceTab: ['overview', 'structures', 'variables', 'calls'].includes(saved.workspaceTab ?? '') ? saved.workspaceTab as WorkspaceTab : DEFAULT_WORKSPACE_LAYOUT.workspaceTab,
+      openWorkspaceTabs: Array.isArray(saved.openWorkspaceTabs)
+        ? saved.openWorkspaceTabs.filter((tab): tab is WorkspaceTab => ['overview', 'structures', 'variables', 'calls'].includes(tab))
+        : DEFAULT_WORKSPACE_LAYOUT.openWorkspaceTabs,
+    };
+  } catch {
+    return DEFAULT_WORKSPACE_LAYOUT;
+  }
+}
+
 function remapBreakpointsForEdit(previous: string, next: string, breakpoints: Breakpoint[]): Breakpoint[] {
   const before = previous.split('\n');
   const after = next.split('\n');
@@ -91,9 +138,36 @@ function ArrayVisualization({ variable, values, changed, positions = [] }: { var
   </article>;
 }
 
-function GraphVisualization({ graph, index, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>() }: { graph: InferredGraph; index: number; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string> }) {
+function collectionLabels(variable: Variable | undefined): string[] {
+  if (!variable) return [];
+  return (variable.children ?? []).map(displayScalar).filter((value): value is string => value !== undefined);
+}
+
+function graphTraversalState(snapshot: Snapshot | null, graph: InferredGraph) {
+  const variables = snapshot?.variables ?? [];
+  const visitedVariable = variables.find((variable) => /^(visited|seen|explored|discovered)$/i.test(variable.name.replace(/^['"]|['"]$/g, '')));
+  const frontierVariable = variables.find((variable) => /^(queue|stack|frontier|worklist|pending)$/i.test(variable.name.replace(/^['"]|['"]$/g, '')));
+  const validNodes = new Set(graph.nodes);
+  const visited = new Set(collectionLabels(visitedVariable).filter((value) => validNodes.has(value)));
+  const frontier = new Set(collectionLabels(frontierVariable).filter((value) => validNodes.has(value)));
+  const frontierName = frontierVariable?.name.toLowerCase() ?? '';
+  const traversalLabel = /stack/.test(frontierName) ? 'DFS-подобный обход' : /queue/.test(frontierName) ? 'BFS-подобный обход' : undefined;
+  return { visited, frontier, traversalLabel, matchedBy: visitedVariable?.name };
+}
+
+function GraphVisualization({ graph, index, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>(), visitedNodes = new Set<string>(), frontierNodes = new Set<string>(), traversalLabel }: { graph: InferredGraph; index: number; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string>; visitedNodes?: Set<string>; frontierNodes?: Set<string>; traversalLabel?: string }) {
   const visibleNodes = graph.nodes.slice(0, 64);
-  const visibleEdges = graph.edges.filter((edge) => visibleNodes.includes(edge.from) && visibleNodes.includes(edge.to)).slice(0, 100);
+  const allEdges = graph.directed ? graph.edges : graph.edges.filter((edge, edgeIndex, edges) => {
+    const reverse = edges.findIndex((candidate, candidateIndex) => candidateIndex !== edgeIndex && candidate.from === edge.to && candidate.to === edge.from && candidate.weight === edge.weight);
+    return reverse < 0 || edge.from.localeCompare(edge.to) <= 0;
+  });
+  const visibleEdges = allEdges.filter((edge) => visibleNodes.includes(edge.from) && visibleNodes.includes(edge.to)).slice(0, 100);
+  const edgeGroups = new Map<string, number[]>();
+  visibleEdges.forEach((edge, edgeIndex) => {
+    const pair = graph.directed ? `${edge.from}\0${edge.to}` : [edge.from, edge.to].sort().join('\0');
+    const key = `${pair}\0${edge.weight ?? ''}`;
+    edgeGroups.set(key, [...(edgeGroups.get(key) ?? []), edgeIndex]);
+  });
   const grid = visibleNodes.length > 16 && !graph.layout;
   const columns = Math.ceil(Math.sqrt(visibleNodes.length));
   let width = grid ? Math.max(460, columns * 76) : 460;
@@ -141,32 +215,54 @@ function GraphVisualization({ graph, index, changedEdges = new Set<string>(), ma
       {visibleEdges.map((edge, edgeIndex) => {
         const from = positions.get(edge.from)!;
         const to = positions.get(edge.to)!;
-        const distance = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-        const padding = graph.directed ? 22 : 19;
-        const startX = from.x + (to.x - from.x) / distance * padding;
-        const startY = from.y + (to.y - from.y) / distance * padding;
-        const endX = to.x - (to.x - from.x) / distance * padding;
-        const endY = to.y - (to.y - from.y) / distance * padding;
-        const middleX = (from.x + to.x) / 2;
-        const middleY = (from.y + to.y) / 2;
+        const groupKey = `${graph.directed ? `${edge.from}\0${edge.to}` : [edge.from, edge.to].sort().join('\0')}\0${edge.weight ?? ''}`;
+        const group = edgeGroups.get(groupKey) ?? [edgeIndex];
+        const parallelIndex = group.indexOf(edgeIndex);
+        const curveOffset = group.length > 1 ? (parallelIndex - (group.length - 1) / 2) * 24 : 0;
+        const selfEdge = edge.from === edge.to;
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const distance = Math.hypot(dx, dy) || 1;
+        const normalX = -dy / distance;
+        const normalY = dx / distance;
+        const canonicalForward = edge.from.localeCompare(edge.to) <= 0;
+        const controlOffset = graph.directed && group.length === 1 && visibleEdges.some((candidate) => candidate.from === edge.to && candidate.to === edge.from)
+          ? (canonicalForward ? 15 : -15)
+          : curveOffset;
+        const controlX = (from.x + to.x) / 2 + normalX * controlOffset;
+        const controlY = (from.y + to.y) / 2 + normalY * controlOffset;
+        const startLength = Math.hypot(controlX - from.x, controlY - from.y) || 1;
+        const endLength = Math.hypot(to.x - controlX, to.y - controlY) || 1;
+        const startX = from.x + (controlX - from.x) / startLength * 21;
+        const startY = from.y + (controlY - from.y) / startLength * 21;
+        const endX = to.x - (to.x - controlX) / endLength * 23;
+        const endY = to.y - (to.y - controlY) / endLength * 23;
+        const middleX = (startX + 2 * controlX + endX) / 4;
+        const middleY = (startY + 2 * controlY + endY) / 4;
         const isChanged = changedEdges.has(JSON.stringify([edge.from, edge.to, edge.weight ?? '']));
         return <g key={`${edge.from}-${edge.to}-${edgeIndex}`}>
-          {edge.from === edge.to
+          {selfEdge
             ? <path className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${from.x - 8} ${from.y - 17} C ${from.x - 42} ${from.y - 60}, ${from.x + 42} ${from.y - 60}, ${from.x + 8} ${from.y - 17}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
-            : <line className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>}
+            : group.length > 1 || controlOffset !== 0
+              ? <path className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${startX} ${startY} Q ${controlX} ${controlY} ${endX} ${endY}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
+              : <line className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>}
           {edge.weight !== undefined && <text className="graph-weight" x={middleX} y={middleY - 5}>{edge.weight}</text>}
         </g>;
       })}
       {visibleNodes.map((node) => {
         const point = positions.get(node)!;
-        return <g key={node} className={`graph-node ${matchingNodes.has(node) ? 'graph-node-matched' : ''}`}>
+        const visited = visitedNodes.has(node);
+        const frontier = frontierNodes.has(node);
+        return <g key={node} className={`graph-node ${matchingNodes.has(node) ? 'graph-node-matched' : ''} ${visited ? 'graph-node-visited' : ''} ${frontier ? 'graph-node-frontier' : ''}`}>
           <circle cx={point.x} cy={point.y} r="19"/>
           <text x={point.x} y={point.y + 4}>{node.length > 13 ? `${node.slice(0, 12)}…` : node}</text>
           {nodeDetails.has(node) && <text className="graph-node-detail" x={point.x} y={point.y + 33}>{nodeDetails.get(node)}</text>}
+          {visited && <text className="graph-node-state" x={point.x} y={point.y - 26}>посещена</text>}
+          {frontier && <text className="graph-node-frontier-label" x={point.x} y={point.y + 31}>в очереди</text>}
         </g>;
       })}
     </svg></div>
-    <div className="viz-caption">{graph.truncated || visibleNodes.length < graph.nodes.length || visibleEdges.length < graph.edges.length ? 'Показана ограниченная часть графа из-за лимита снимка или масштаба. ' : ''}{changedEdges.size > 0 ? 'Новые рёбра на этом шаге выделены. ' : ''}{matchedBy.length > 0 ? `Совпадающие вершины взяты из ${matchedBy.join(', ')}; имена переменных — только подсказка. ` : ''}{nodeDetails.size > 0 ? 'Числа на узлах скопированы из словарей расстояний. ' : ''}Схема выведена из реальных значений снимка; структура может иметь другой смысл.</div>
+    <div className="viz-caption">{graph.truncated || visibleNodes.length < graph.nodes.length || visibleEdges.length < allEdges.length ? 'Показана ограниченная часть графа из-за лимита снимка или масштаба. ' : ''}{changedEdges.size > 0 ? 'Новые рёбра на этом шаге выделены. ' : ''}{visitedNodes.size > 0 ? `Посещённые вершины взяты из ${matchedBy[0] ?? 'снимка'}; значения очереди подсвечены отдельно. ` : ''}{traversalLabel ? `${traversalLabel} определяется по именам структур и остаётся подсказкой. ` : ''}{matchedBy.length > 0 ? `Совпадающие вершины взяты из ${matchedBy.join(', ')}; имена переменных — только подсказка. ` : ''}{nodeDetails.size > 0 ? 'Числа на узлах скопированы из словарей расстояний. ' : ''}Схема выведена из реальных значений снимка; структура может иметь другой смысл.</div>
   </article>;
 }
 
@@ -232,6 +328,7 @@ function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; pre
   });
   const visualizations = candidates.flatMap(({ variable, path, graph, matrix, sequence, categories, mapping, heap }, index) => {
     const name = path.join(' › ');
+    const traversal = graph ? graphTraversalState(snapshot, graph) : undefined;
     const graphMatchNames = new Set(['visited', 'seen', 'path', 'frontier', 'queue', 'stack', 'current', 'node', 'vertex', 'target', 'start', 'goal', 'neighbor', 'neighbour', 'source', 'destination', 'u', 'v']);
     const matchingValues = graph ? (snapshot?.variables ?? []).flatMap((item) => {
       const itemName = item.name.replace(/^['"]|['"]$/g, '').toLowerCase();
@@ -251,7 +348,7 @@ function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; pre
       }
     }
     return [
-      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={matchedBy} nodeDetails={nodeDetails}/> ,
+      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={[...new Set([...matchedBy, ...(traversal?.matchedBy ? [traversal.matchedBy] : [])])]} visitedNodes={traversal?.visited} frontierNodes={traversal?.frontier} traversalLabel={traversal?.traversalLabel} nodeDetails={nodeDetails}/> ,
       matrix && <MatrixVisualization key={`matrix-${name}`} variable={{ ...variable, name }} values={matrix} changed={changedMatrixCells(previous, snapshot!, path)}/> ,
       sequence && <ArrayVisualization key={`array-${name}`} variable={{ ...variable, name }} values={sequence} changed={changedSequenceIndices(previous, snapshot!, path)} positions={positions.filter((position) => position.index >= 0 && position.index < sequence.length)}/> ,
       heap && <HeapVisualization key={`heap-${name}`} variable={{ ...variable, name }} values={heap}/> ,
@@ -304,6 +401,16 @@ function App() {
   const [playbackMs, setPlaybackMs] = useState(500);
   const [stdinData, setStdinData] = useState('');
   const [workingDirectory, setWorkingDirectory] = useState<string | null>(null);
+  const [layout, setLayout] = useState(loadWorkspaceLayout);
+  const [windowMenuOpen, setWindowMenuOpen] = useState(false);
+  const [terminalStatus, setTerminalStatus] = useState<'idle' | 'starting' | 'running' | 'exited'>('idle');
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const terminalHostRef = useRef<HTMLDivElement | null>(null);
+  const terminalRef = useRef<Terminal | null>(null);
+  const terminalFitRef = useRef<FitAddon | null>(null);
+  const terminalSessionRef = useRef<number | null>(null);
+  const terminalPendingRef = useRef(false);
+  const pendingTerminalOutputRef = useRef<Array<{ sessionId: number; bytes: number[] }>>([]);
   const activeTheme = useMemo(() => appearance.themeId === 'custom'
     ? appearance.customColors
     : THEME_PRESETS.find((theme) => theme.id === appearance.themeId)?.colors ?? DEFAULT_CUSTOM_COLORS,
@@ -321,6 +428,186 @@ function App() {
   const live = state.current?.status === 'stopped';
   const breakpoints = state.breakpoints[state.language];
   const changed = viewed ? changedNames(state.history[state.cursor - 1], viewed) : new Set<string>();
+
+  function updateLayout(patch: Partial<WorkspaceLayout>) {
+    setLayout((current) => ({ ...current, ...patch }));
+  }
+
+  async function startTerminal() {
+    if (terminalSessionRef.current !== null || terminalPendingRef.current) return;
+    terminalPendingRef.current = true;
+    setTerminalStatus('starting');
+    try {
+      const sessionId = await invoke<number>('terminal_start', {
+        workingDirectory,
+        columns: terminalRef.current?.cols ?? 80,
+        rows: terminalRef.current?.rows ?? 24,
+      });
+      terminalSessionRef.current = sessionId;
+      setTerminalStatus('running');
+      const pending = pendingTerminalOutputRef.current.splice(0);
+      for (const output of pending) {
+        if (output.sessionId === sessionId) terminalRef.current?.write(Uint8Array.from(output.bytes));
+      }
+    } catch (error) {
+      setTerminalStatus('exited');
+      terminalRef.current?.writeln(`\r\nНе удалось запустить терминал: ${String(error)}`);
+    } finally {
+      terminalPendingRef.current = false;
+      requestAnimationFrame(() => terminalFitRef.current?.fit());
+    }
+  }
+
+  async function stopTerminal() {
+    const sessionId = terminalSessionRef.current;
+    if (sessionId === null) return;
+    terminalSessionRef.current = null;
+    setTerminalStatus('exited');
+    await invoke('terminal_stop', { sessionId }).catch(() => undefined);
+  }
+
+  function selectDockTab(dockTab: DockTab) {
+    updateLayout({ dockTab, dockVisible: true, dockCollapsed: false });
+  }
+
+  function selectWorkspaceTab(workspaceTab: WorkspaceTab) {
+    updateLayout({ workspaceTab, openWorkspaceTabs: [...new Set([...layout.openWorkspaceTabs, workspaceTab])] });
+  }
+
+  function closeWorkspaceTab(workspaceTab: WorkspaceTab) {
+    const openWorkspaceTabs = layout.openWorkspaceTabs.filter((tab) => tab !== workspaceTab);
+    updateLayout({
+      openWorkspaceTabs,
+      workspaceTab: layout.workspaceTab === workspaceTab ? (openWorkspaceTabs[0] ?? workspaceTab) : layout.workspaceTab,
+    });
+  }
+
+  function toggleWorkspaceTab(workspaceTab: WorkspaceTab) {
+    const open = layout.openWorkspaceTabs.includes(workspaceTab);
+    if (open) closeWorkspaceTab(workspaceTab);
+    else selectWorkspaceTab(workspaceTab);
+  }
+
+  function startSplitterDrag(event: ReactPointerEvent<HTMLDivElement>, mode: 'columns' | 'dock') {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.dataset.dragMode = mode;
+  }
+
+  function moveSplitter(event: ReactPointerEvent<HTMLDivElement>, mode: 'columns' | 'dock') {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+    if (mode === 'columns') {
+      const bounds = workspaceRef.current?.getBoundingClientRect();
+      if (!bounds || bounds.width <= 0) return;
+      updateLayout({ editorRatio: Math.min(0.8, Math.max(0.4, (event.clientX - bounds.left) / bounds.width)) });
+      return;
+    }
+    const bounds = document.querySelector('.app')?.getBoundingClientRect();
+    if (!bounds) return;
+    updateLayout({ dockHeight: Math.min(500, Math.max(112, bounds.bottom - event.clientY)) });
+  }
+
+  function stopSplitterDrag(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+
+  function resizeWithKeyboard(event: ReactKeyboardEvent<HTMLDivElement>, mode: 'columns' | 'dock') {
+    const step = event.shiftKey ? 0.06 : 0.025;
+    if (mode === 'columns') {
+      if (event.key === 'ArrowLeft') updateLayout({ editorRatio: Math.max(0.4, layout.editorRatio - step) });
+      else if (event.key === 'ArrowRight') updateLayout({ editorRatio: Math.min(0.8, layout.editorRatio + step) });
+      else return;
+    } else {
+      if (event.key === 'ArrowUp') updateLayout({ dockHeight: Math.min(500, layout.dockHeight + (event.shiftKey ? 40 : 16)) });
+      else if (event.key === 'ArrowDown') updateLayout({ dockHeight: Math.max(112, layout.dockHeight - (event.shiftKey ? 40 : 16)) });
+      else return;
+    }
+    event.preventDefault();
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => localStorage.setItem(WORKSPACE_LAYOUT_KEY, JSON.stringify(layout)), 150);
+    return () => window.clearTimeout(timer);
+  }, [layout]);
+
+  useEffect(() => {
+    const host = terminalHostRef.current;
+    if (!host) return;
+    const terminal = new Terminal({
+      cursorBlink: true,
+      fontFamily: 'Cascadia Code, SFMono-Regular, Consolas, monospace',
+      fontSize: 12,
+      scrollback: 10000,
+      convertEol: true,
+      theme: { background: themeVariables['--theme-input-bg'], foreground: activeTheme.text, cursor: activeTheme.accent },
+    });
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(host);
+    terminalRef.current = terminal;
+    terminalFitRef.current = fit;
+    const input = terminal.onData((data) => {
+      const sessionId = terminalSessionRef.current;
+      if (sessionId !== null) invoke('terminal_write', { sessionId, data }).catch((error: unknown) => terminal.writeln(`\r\n${String(error)}`));
+    });
+    const resize = terminal.onResize(({ cols, rows }) => {
+      const sessionId = terminalSessionRef.current;
+      if (sessionId !== null) invoke('terminal_resize', { sessionId, columns: cols, rows }).catch(() => undefined);
+    });
+    const observer = new ResizeObserver(() => {
+      if (host.clientWidth > 0 && host.clientHeight > 0) fit.fit();
+    });
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+      input.dispose();
+      resize.dispose();
+      const sessionId = terminalSessionRef.current;
+      terminalSessionRef.current = null;
+      if (sessionId !== null) invoke('terminal_stop', { sessionId }).catch(() => undefined);
+      terminal.dispose();
+      terminalRef.current = null;
+      terminalFitRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!terminalRef.current) return;
+    terminalRef.current.options.theme = {
+      background: themeVariables['--theme-input-bg'],
+      foreground: activeTheme.text,
+      cursor: activeTheme.accent,
+      selectionBackground: themeVariables['--theme-accent-soft'],
+    };
+  }, [activeTheme, themeVariables]);
+
+  useEffect(() => {
+    let active = true;
+    const unlisten: Array<() => void> = [];
+    listen<{ sessionId: number; bytes: number[] }>('terminal-output', ({ payload }) => {
+      if (terminalSessionRef.current === payload.sessionId) terminalRef.current?.write(Uint8Array.from(payload.bytes));
+      else if (terminalPendingRef.current) pendingTerminalOutputRef.current.push(payload);
+    }).then((dispose) => { if (active) unlisten.push(dispose); else dispose(); });
+    listen<{ sessionId: number; status: string }>('terminal-exit', ({ payload }) => {
+      if (terminalSessionRef.current !== payload.sessionId) return;
+      terminalSessionRef.current = null;
+      setTerminalStatus('exited');
+      terminalRef.current?.writeln(`\r\n[Терминал завершён: ${payload.status}]`);
+    }).then((dispose) => { if (active) unlisten.push(dispose); else dispose(); });
+    return () => { active = false; unlisten.forEach((dispose) => dispose()); };
+  }, []);
+
+  useEffect(() => {
+    if (!layout.dockVisible || layout.dockCollapsed || layout.dockTab !== 'terminal') return;
+    requestAnimationFrame(() => {
+      terminalFitRef.current?.fit();
+      terminalRef.current?.focus();
+    });
+  }, [layout.dockVisible, layout.dockCollapsed, layout.dockTab, layout.dockHeight]);
+
+  useEffect(() => {
+    if (layout.dockVisible && !layout.dockCollapsed && layout.dockTab === 'terminal') void startTerminal();
+  }, [layout.dockVisible, layout.dockCollapsed, layout.dockTab]);
 
   useEffect(() => {
     if (!replaying) return;
@@ -440,25 +727,58 @@ function App() {
         <button onClick={() => control('stepOut')} disabled={state.busy || !live}>Выйти</button>
         <button onClick={() => control('disconnect')} disabled={state.busy || !state.current}>Завершить</button>
       </>}
+      <button className="dock-open" onClick={() => updateLayout({ dockVisible: true, dockCollapsed: false })} aria-expanded={layout.dockVisible} title="Показать нижнюю панель"><PanelBottom size={14}/>Панель</button>
+      <button className="window-menu-trigger" onClick={() => setWindowMenuOpen((open) => !open)} aria-expanded={windowMenuOpen} aria-haspopup="true"><PanelsTopLeft size={14}/>Окна</button>
+      {windowMenuOpen && <div className="window-menu" role="group" aria-label="Видимость окон"><strong>ОКНА И ПАНЕЛИ</strong>
+        {([['overview', 'Обзор'], ['structures', 'Структуры'], ['variables', 'Переменные'], ['calls', 'Вызовы']] as Array<[WorkspaceTab, string]>).map(([tab, label]) => <label key={tab}><input type="checkbox" checked={layout.openWorkspaceTabs.includes(tab)} onChange={() => toggleWorkspaceTab(tab)}/>{label}</label>)}
+        <label><input type="checkbox" checked={layout.dockVisible} onChange={(event) => updateLayout({ dockVisible: event.target.checked, dockCollapsed: false })}/>Нижняя панель</label><button className="window-menu-close" onClick={() => setWindowMenuOpen(false)}>Готово</button>
+      </div>}
     </div>
     <section className="input-panel" aria-label="Ввод программы">
       <div className="input-panel-heading"><strong>СТАНДАРТНЫЙ ВВОД</strong><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
       <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} rows={2} />
     </section>
     <section className="breakpoint-panel" aria-label="Точки останова"><div className="breakpoint-heading">ТОЧКИ ОСТАНОВА <span>{breakpoints.length} · щёлкните слева от номера строки, чтобы добавить</span></div>{breakpoints.length === 0 ? <div className="breakpoint-empty">Нет точек останова. {state.language === 'python' ? 'Без них записывается полная история выполнения.' : 'Без них отладчик остановится при входе в main.'}</div> : breakpoints.map((bp) => <div className={`breakpoint-row ${bp.enabled ? '' : 'disabled'}`} key={bp.line}><label className="breakpoint-enabled" title="Включить или выключить"><input type="checkbox" checked={bp.enabled} onChange={(event) => state.updateBreakpoint(bp.line, { enabled: event.target.checked })}/><span>Строка {bp.line}</span></label><label className="condition-field"><span>Условие</span><input value={bp.condition} placeholder={state.language === 'python' ? 'например, index == 5' : 'например, i == 5'} onChange={(event) => state.updateBreakpoint(bp.line, { condition: event.target.value })}/></label>{state.language !== 'python' && bp.verified !== undefined && <span className={`breakpoint-verification ${bp.verified ? 'verified' : 'rejected'}`} title={bp.verificationMessage}>{bp.verified ? 'подтверждена GDB' : bp.verificationMessage || 'строка не исполняется'}</span>}<button className="breakpoint-remove" onClick={() => state.removeBreakpoint(bp.line)} title="Удалить точку останова" aria-label={`Удалить точку останова в строке ${bp.line}`}>×</button></div>)}</section>
-    <div className="workspace">
-      <section className="editor-pane"><div className="pane-heading"><span className="pane-title">РЕДАКТОР</span><span className="file-name">{state.language === 'python' ? 'main.py' : state.language === 'cpp' ? 'main.cpp' : 'main.rs'}</span></div><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 16 }, wordWrap: 'off', renderLineHighlight: 'line', lineNumbersMinChars: 3, contextmenu: true }} /></section>
-      <section className="visual-pane"><div className="pane-heading">СОСТОЯНИЕ <span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
-        <div className="visual-content"><div className="visual-intro">Снимок показывает значения до выполнения подсвеченной строки. Вывод накоплен к этому шагу; изменения между снимками подсвечены.</div>
-          {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; полное выполнение и вывод программы не меняются.</div>}
-          {state.history.length > 0 && <><RuntimePatterns history={state.history.slice(0, state.cursor + 1)}/><ExecutionMap history={state.history.slice(0, state.cursor + 1)} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/ ></>}
-          {viewed?.variables?.length ? <><Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/><h2>ЗНАЧЕНИЯ И СТРУКТУРЫ</h2><div className="variable-grid">{viewed.variables.map((variable, i) => <VariableView key={`${variable.name}-${i}`} variable={variable} changed={changed.has(variable.name)}/>)}</div></> : <div className="empty">Запустите код и выберите строку остановки, чтобы увидеть его состояние.</div>}
-          <CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/>
-          <h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div>
-        </div></section>
+    <div className={`workspace ${layout.openWorkspaceTabs.length === 0 ? 'editor-only' : ''}`} ref={workspaceRef} style={{ gridTemplateColumns: layout.openWorkspaceTabs.length === 0 ? 'minmax(0, 1fr)' : `${layout.editorRatio}fr 6px ${1 - layout.editorRatio}fr` }}>
+      <section className="editor-pane" aria-label="Редактор кода">
+        <div className="pane-heading"><span className="pane-title">РЕДАКТОР</span><span className="file-name">{state.language === 'python' ? 'main.py' : state.language === 'cpp' ? 'main.cpp' : 'main.rs'}</span></div>
+        <div className="editor-host"><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 12 }, wordWrap: 'off', renderLineHighlight: 'line', lineNumbersMinChars: 3, contextmenu: true }} /></div>
+      </section>
+      {layout.openWorkspaceTabs.length > 0 && <div className="splitter vertical-splitter" role="separator" aria-label="Размер редактора и области состояния" aria-orientation="vertical" aria-valuemin={40} aria-valuemax={80} aria-valuenow={Math.round(layout.editorRatio * 100)} tabIndex={0} onPointerDown={(event) => startSplitterDrag(event, 'columns')} onPointerMove={(event) => moveSplitter(event, 'columns')} onPointerUp={stopSplitterDrag} onPointerCancel={stopSplitterDrag} onKeyDown={(event) => resizeWithKeyboard(event, 'columns')}/>}
+      {layout.openWorkspaceTabs.length > 0 && <>
+      <section className="visual-pane" aria-label="Состояние выполнения">
+        <div className="pane-heading"><span className="pane-title">СОСТОЯНИЕ</span><span>{viewed?.status === 'stopped' ? `перед строкой ${executionLine}` : viewed?.status === 'terminated' ? 'выполнено' : 'ожидание запуска'}</span></div>
+        <nav className="workspace-tabs" role="tablist" aria-label="Панели состояния">
+          {([['overview', 'Обзор'], ['structures', 'Структуры'], ['variables', 'Переменные'], ['calls', 'Вызовы']] as Array<[WorkspaceTab, string]>).filter(([tab]) => layout.openWorkspaceTabs.includes(tab)).map(([tab, label]) => <div className="workspace-tab" key={tab}><button className="workspace-tab-select" role="tab" aria-selected={layout.workspaceTab === tab} aria-controls={`workspace-${tab}`} onClick={() => selectWorkspaceTab(tab)}>{label}</button><button className="workspace-tab-close" aria-label={`Закрыть панель «${label}»`} title={`Закрыть панель «${label}»`} onClick={() => closeWorkspaceTab(tab)}><X size={12}/></button></div>)}
+        </nav>
+        <div className="visual-content">
+          {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; выполнение и вывод программы не меняются.</div>}
+          {layout.workspaceTab === 'overview' && <section id="workspace-overview" role="tabpanel" className="tab-content"><div className="visual-intro">Выберите строку в истории, чтобы сопоставить снимок с кодом. Перемотка показывает сохранённые состояния.</div>{state.history.length > 0 ? <><RuntimePatterns history={state.history.slice(0, state.cursor + 1)}/><ExecutionMap history={state.history.slice(0, state.cursor + 1)} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/></> : <div className="empty">Запустите программу, чтобы записать её реальные состояния.</div>}</section>}
+          {layout.workspaceTab === 'structures' && <section id="workspace-structures" role="tabpanel" className="tab-content">{viewed ? <Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/> : <div className="empty">Структуры появятся после запуска программы.</div>}</section>}
+          {layout.workspaceTab === 'variables' && <section id="workspace-variables" role="tabpanel" className="tab-content">{viewed?.variables?.length ? <div className="variable-grid">{viewed.variables.map((variable, index) => <VariableView key={`${variable.name}-${index}`} variable={variable} changed={changed.has(variable.name)}/>)}</div> : <div className="empty">Для выбранного снимка нет доступных переменных.</div>}</section>}
+          {layout.workspaceTab === 'calls' && <section id="workspace-calls" role="tabpanel" className="tab-content"><CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/><h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div></section>}
+        </div>
+      </section>
+      </>}
     </div>
-    <section className="timeline"><div className="timeline-head"><strong>ИСТОРИЯ ВЫПОЛНЕНИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет записанных шагов'}</span></div><div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>← Назад</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶ Воспроизвести'}</button><input aria-label="История выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(e) => { setReplaying(false); state.setCursor(Number(e.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>Вперёд →</button><label className="speed">Скорость <select value={playbackMs} onChange={(e) => setPlaybackMs(Number(e.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label></div><small>{state.language === 'python' ? 'Снимок сохраняется при входе в каждую строку Python; назад показывает запись, а не перемотку процесса.' : 'Снимки сохранены на остановках GDB; назад показывает записанное состояние.'}</small></section>
-    <footer className="console"><div className="console-title">ВЫВОД ПРОГРАММЫ</div>{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения появится здесь.'}</pre></footer>
+    <section className="timeline" aria-label="История выполнения">
+      <div className="timeline-head"><strong>ИСТОРИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет снимков'}</span></div>
+      <div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>←</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶'}</button><input aria-label="Шаг истории выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(event) => { setReplaying(false); state.setCursor(Number(event.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>→</button><label className="speed"><span>Скорость</span><select value={playbackMs} onChange={(event) => setPlaybackMs(Number(event.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label><small>{state.language === 'python' ? 'Снимки Python · без живой паузы' : 'Сохранённые остановки GDB'}</small></div>
+    </section>
+    {layout.dockVisible && !layout.dockCollapsed && <div className="splitter horizontal-splitter" role="separator" aria-label="Высота нижней панели" aria-orientation="horizontal" aria-valuemin={112} aria-valuemax={500} aria-valuenow={layout.dockHeight} tabIndex={0} onPointerDown={(event) => startSplitterDrag(event, 'dock')} onPointerMove={(event) => moveSplitter(event, 'dock')} onPointerUp={stopSplitterDrag} onPointerCancel={stopSplitterDrag} onKeyDown={(event) => resizeWithKeyboard(event, 'dock')}/>}
+      <section className={`bottom-dock ${layout.dockVisible ? '' : 'hidden'} ${layout.dockCollapsed ? 'collapsed' : ''}`} style={{ height: layout.dockVisible ? (layout.dockCollapsed ? 34 : layout.dockHeight) : 0 }} aria-label="Нижняя панель">
+        <header className="dock-header">
+          <div className="dock-tabs" role="tablist" aria-label="Нижние панели">
+            <button role="tab" aria-selected={layout.dockTab === 'output'} aria-controls="dock-output" onClick={() => selectDockTab('output')}>Вывод программы</button>
+            <button role="tab" aria-selected={layout.dockTab === 'terminal'} aria-controls="dock-terminal" onClick={() => selectDockTab('terminal')}><SquareTerminal size={14}/>Терминал</button>
+          </div>
+          <div className="dock-actions">{layout.dockTab === 'terminal' && <><span className={`terminal-status ${terminalStatus}`}>{terminalStatus === 'running' ? 'работает' : terminalStatus === 'starting' ? 'запуск…' : terminalStatus === 'exited' ? 'завершён' : 'не запущен'}</span>{terminalStatus === 'running' && <button className="terminal-stop" onClick={() => void stopTerminal()} title="Завершить сеанс терминала">Стоп</button>}{terminalStatus === 'exited' && <button onClick={() => { terminalRef.current?.clear(); void startTerminal(); }} title="Перезапустить терминал" aria-label="Перезапустить терминал"><RotateCw size={14}/></button>}</>}<button onClick={() => updateLayout({ dockCollapsed: !layout.dockCollapsed })} title={layout.dockCollapsed ? 'Развернуть панель' : 'Свернуть панель'} aria-label={layout.dockCollapsed ? 'Развернуть панель' : 'Свернуть панель'}>{layout.dockCollapsed ? <ChevronUp size={15}/> : <ChevronDown size={15}/>}</button><button onClick={() => updateLayout({ dockVisible: false })} title="Закрыть нижнюю панель" aria-label="Закрыть нижнюю панель"><X size={15}/></button></div>
+        </header>
+        <div className={`dock-content ${layout.dockCollapsed ? 'collapsed' : ''}`}>
+          <div id="dock-output" role="tabpanel" className={`dock-panel-body ${layout.dockTab === 'output' ? 'active' : ''}`} aria-hidden={layout.dockTab !== 'output'}><div className="output-scroll">{(viewedError || (state.language === 'python' && state.error)) && <pre className="error">{viewedError || state.error}</pre>}<pre>{viewedOutput || 'Результат выполнения программы появится здесь.'}</pre></div></div>
+          <div id="dock-terminal" role="tabpanel" className={`dock-panel-body terminal-panel ${layout.dockTab === 'terminal' ? 'active' : ''}`} aria-hidden={layout.dockTab !== 'terminal'}><div className="terminal-host" ref={terminalHostRef}/></div>
+        </div>
+      </section>
     {themeDialogOpen && <div className="theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setThemeDialogOpen(false); }}>
       <section className="theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-dialog-title">
         <div className="theme-dialog-head"><div><span className="dialog-eyebrow">НАСТРОЙКИ ИНТЕРФЕЙСА</span><h2 id="theme-dialog-title">Темы и цвета</h2></div><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
