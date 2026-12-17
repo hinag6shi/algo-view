@@ -1,71 +1,102 @@
 # algo-view
 
-An offline desktop visualizer for real program execution. It records source lines, variables, structures, calls and program output so you can replay execution on a timeline. Python is supported on Windows and Linux; C++ and Rust are supported on Linux when their compiler and GDB adapters are installed.
+**See what your program does when it runs.** algo-view is an offline desktop app that records real execution of your code and connects each captured state to its source line. Inspect variables, calls, and program output, then replay the recorded states on a timeline.
 
-Programs can read prefilled standard input from the **Стандартный ввод** field (`input()` in Python, `std::cin` in C++, `read_line()` in Rust). Select a working folder to let programs read relative files from it; a UTF-8 input file inside that folder can also be loaded into stdin. Input is supplied before execution starts, so this is not a live interactive terminal. The selected folder is a working directory, not a filesystem sandbox.
+The app runs programs on your computer. It does not need a web server or a remote service.
 
-Recorded numeric arrays are shown as bars with changed-cell and likely index-variable hints; numeric matrices, categorical sequences and maps have dedicated views. Common adjacency maps (including Rust `HashMap<String, Vec<_>>` shapes), edge lists, endpoint records and references between Python objects are shown as graphs. Object references can form tree or linked-list layouts, heap-like arrays can be shown by their array indices, and function frames form a call tree. A source activity map shows how often captured execution stopped on each line and how many values changed between snapshots. These are views of recorded runtime data; inferred structure is not treated as proof of algorithm intent. The regular inspector remains available, and truncated snapshots are marked.
+## Features
 
-## Run on Linux
+- Record real Python execution and inspect C++ and Rust programs through GDB.
+- Follow source lines, call frames, local values, and program output.
+- Replay captured states with timeline controls. Replay browses recorded snapshots; it does not rewind or rerun the program.
+- Inspect nested values and collections, with visual views for numeric arrays, matrices, maps, common graph shapes, and call trees.
+- See a source activity profile built from captured execution events.
+- Set ordinary or conditional breakpoints. Python records matching trace snapshots while the program runs to completion; C++ and Rust use debugger stops.
+- Provide prefilled standard input, choose a working directory, and load a UTF-8 input file from that directory.
+- Stay offline at runtime, with the compiler, interpreter, and debugger installed on your system.
 
-Requires Rust, GTK/WebKit2GTK 4.1, Node.js and Python 3. Run `npm ci` once, then `npm run dev`. The app uses bundled frontend assets and does not start a local web server.
+Visual views are inferred from captured runtime values. They are useful ways to inspect data, not proof of what algorithm the program implements. Values that do not fit a visual view remain available in the regular inspector.
 
-## Точки останова
+## Supported platforms
 
-Щёлкните в поле слева от номера строки, чтобы добавить или убрать точку останова. В панели под кнопками запуска можно задать условие, выключить или удалить её; условие оставьте пустым для обычной остановки. Поддерживаются несколько точек останова на разных строках. Python принимает выражения Python (например, `index == 5`), C++ — выражения GDB (например, `i == 5`). C++ останавливается отладчиком на этих строках. Python работает офлайн и записывает снимки только в совпавших точках, после чего их можно просмотреть на шкале истории; процесс не приостанавливается вживую.
+| Language | Windows | Linux | Requirements |
+| --- | --- | --- | --- |
+| Python | Yes | Yes | Python 3 |
+| C++ | — | Yes | `clang++` and GDB with DAP support |
+| Rust | — | Yes | `rustc` and `rust-gdb` |
 
-## Download a release
+The app checks for the required tools and reports when one is missing. It does not install compilers, interpreters, or debuggers for you. Programs run locally with your operating-system account permissions; the selected working directory is not a security sandbox.
 
-Download packages from the [GitHub Releases](https://github.com/hinag6shi/algo-view/releases) page. Release packages are built by GitHub Actions. The stable `v1.0.0` release is built by GitHub Actions and includes Windows x64, Arch Linux x86_64, Linux AppImage and Debian packages.
+## Download and install
 
-## Windows
+Download the package for your platform from [GitHub Releases](https://github.com/hinag6shi/algo-view/releases):
 
-Download the `*-setup.exe` installer from the `v1.0.0` GitHub Release and run it. Python 3 is installed separately for Python execution.
+- **Windows x64:** NSIS installer (`*-setup.exe`). Install Python 3 separately to run Python programs.
+- **Debian or Ubuntu:** `.deb` package.
+- **Linux:** AppImage.
+- **Arch Linux x86_64:** `.pkg.tar.zst` package.
 
-## Build on Linux
+Linux C++ and Rust support requires the optional tools in the table above. For Arch Linux, install them with:
 
-Install the Linux build dependencies listed in [Tauri's Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux), then run:
+```bash
+sudo pacman -S clang gdb   # C++
+sudo pacman -S rust gdb    # Rust
+```
+
+## Use algo-view
+
+1. Choose Python, C++, or Rust from the language menu.
+2. Write or paste a program into the editor. Add standard input or choose a working directory if your program needs them.
+3. Start the run to record execution. The source, captured values, call frames, and output appear in the workspace.
+4. Use the timeline to review recorded states and compare values as they change.
+
+Python records line events while the program runs to completion. C++ and Rust use GDB and stop at debugger events.
+
+## Run from source
+
+### Linux
+
+Install [Tauri's Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux), Rust, Node.js, npm, and Python 3. Then run:
 
 ```bash
 npm ci
+npm run dev
+```
+
+`npm run dev` builds the frontend and launches the Tauri desktop app. The frontend is served from bundled assets; the app does not start a local web server.
+
+To create Linux packages:
+
+```bash
 npm run tauri -- build --bundles deb,appimage
 ```
 
-The AppImage and `.deb` files are written under `target/release/bundle/`.
+Packages are written under `target/release/bundle/`.
 
-## Arch Linux
+### Windows
 
-The Arch package for `v1.0.0` is built by GitHub Actions. Download its `.pkg.tar.zst` asset from Releases, then install it with:
-
-```bash
-sudo pacman -U algo-view-1.0.0-1-x86_64.pkg.tar.zst
-```
-
-The corresponding `PKGBUILD` is under `packaging/arch/` for reproducible local builds.
-
-The package uses system GTK/WebKit and Python dependencies. `clang` and `gdb` are optional for C++; `rust` and `gdb` are optional for Rust; Python 3 is required for Python programs.
-
-If the language selector looks pale or unreadable, update to the latest Arch package. To enable C++ mode, install its optional tools:
-
-```bash
-sudo pacman -S clang gdb
-# or, for Rust only:
-sudo pacman -S rust gdb
-```
-
-Choose `clang gdb` for C++ or `rust gdb` for Rust. These are optional system packages; algo-view does not install them automatically. The Windows build supports Python only; installing these tools there does not add native debugging support.
-
-## Build the Windows installer
-
-The Windows x64 NSIS installer is built by `.github/workflows/release-build.yml` on pushes to `main`. The stable `v1.0.0` tag builds Windows, Arch Linux, AppImage and Debian packages through GitHub Actions.
-
-For a native Windows build, install Node.js 22, Rust with the MSVC toolchain, and Visual Studio C++ Build Tools with **Desktop development with C++** selected. Copy or clone the project to Windows, open PowerShell in its directory, and run:
+Install Node.js 22, Rust with the MSVC toolchain, and Visual Studio C++ Build Tools with **Desktop development with C++**. From PowerShell in the repository, run:
 
 ```powershell
 npm ci
 npm run build:windows
 ```
 
-The installer is written under `target\x86_64-pc-windows-msvc\release\bundle\nsis`. Python 3 must be installed and available on `PATH` on the computer that runs Python code.
+The NSIS installer is written to `target\x86_64-pc-windows-msvc\release\bundle\nsis\`. Python 3 must be installed separately on the computer that runs Python programs.
 
-To cross-compile from Arch Linux, install `llvm`, `lld`, `nsis`, the Rust MSVC target and `cargo-xwin`, then run `pnpm run build:windows:cross`. Native Windows or GitHub Actions builds are more reliable.
+## Current limitations
+
+- Windows currently supports Python only; C++ and Rust execution are available on Linux.
+- Standard input is provided before a run. Programs cannot request live interactive input from the app.
+- Python breakpoint conditions select which trace states are recorded, but do not pause the running Python process. C++ and Rust breakpoints stop in GDB.
+- Timeline navigation replays saved states; it does not provide reverse execution.
+- Source editing is available in the app, but opening and saving source files or projects is not implemented yet.
+- Large or deeply nested values are bounded during capture and marked when truncated.
+
+## Project documentation
+
+The [product direction](docs/PRODUCT_DIRECTION.md) describes the product goals and implementation status. The original brief is preserved in [docs/PROJECT.md](docs/PROJECT.md).
+
+## License
+
+algo-view is distributed under the [MIT License](LICENSE).
