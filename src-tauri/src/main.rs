@@ -54,20 +54,20 @@ fn adapter_status(language: String) -> Result<String, String> {
     #[cfg(not(windows))]
     {
         let compiler = find_on_path("clang++");
-        let debugger = std::path::Path::new("/usr/bin/gdb");
-        match (compiler, debugger.is_file()) {
-            (Some(compiler), true) => Ok(format!(
+        let debugger = find_on_path("gdb");
+        match (compiler, debugger) {
+            (Some(compiler), Some(debugger)) => Ok(format!(
                 "C++ доступен · clang++: {} · GDB DAP: {}",
                 compiler.display(),
                 debugger.display()
             )),
-            (compiler, gdb_found) => {
+            (compiler, debugger) => {
                 let mut missing = Vec::new();
                 if compiler.is_none() {
                     missing.push("clang++");
                 }
-                if !gdb_found {
-                    missing.push("/usr/bin/gdb");
+                if debugger.is_none() {
+                    missing.push("gdb");
                 }
                 Err(format!(
                     "C++ недоступен: не найден {}. Установите инструменты сборки и отладки C++.",

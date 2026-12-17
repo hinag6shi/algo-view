@@ -138,7 +138,7 @@ impl SessionManager {
         let adapter_path = if language == "rust" {
             find_on_path("rust-gdb").ok_or("rust-gdb unavailable. Install GDB and Rust tools.")?
         } else {
-            PathBuf::from("/usr/bin/gdb")
+            find_on_path("gdb").ok_or("gdb unavailable. Install GDB with DAP support.")?
         };
         let adapter = Adapter::spawn(&adapter_path, &adapter_args).map_err(|e| e.to_string())?;
         adapter.client.request("initialize", json!({"clientID":"algo-view","adapterID":"gdb","linesStartAt1":true,"columnsStartAt1":true,"pathFormat":"path"}), TIMEOUT).map_err(|e| e.to_string())?;
