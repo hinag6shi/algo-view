@@ -239,7 +239,7 @@ mod tests {
             .iter()
             .filter_map(|snapshot| snapshot["output"].as_str())
             .collect::<String>();
-        assert!(output.contains("Name? Hello Ada"));
+        assert_eq!(output, "Name? Ada\nHello Ada\n");
     }
 
     #[test]

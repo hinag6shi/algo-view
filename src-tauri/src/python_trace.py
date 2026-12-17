@@ -1,4 +1,5 @@
 """Capture real line events from one Python source file into bounded JSONL snapshots."""
+import builtins
 import json
 import pathlib
 import sys
@@ -46,6 +47,18 @@ class OutputCapture:
 output = OutputCapture()
 sys.stdout = output
 sys.stderr = output
+_real_input = builtins.input
+
+
+def captured_input(prompt=""):
+    value = _real_input(prompt)
+    # Prefilled stdin is a file, so unlike a terminal it does not echo the
+    # entered line. Mirror that echo in captured output for readable consoles.
+    output.write(value + "\n")
+    return value
+
+
+builtins.input = captured_input
 
 
 def short_repr(value):
