@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Braces, Check, ChevronDown, ChevronUp, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
+import { Braces, Check, ChevronDown, ChevronUp, Gauge, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -31,6 +31,14 @@ type State = {
 type Breakpoint = { line: number; condition: string; enabled: boolean; verified?: boolean; verificationMessage?: string };
 type WorkspaceTab = 'overview' | 'structures' | 'variables' | 'calls';
 type DockTab = 'output' | 'terminal';
+const PLAYBACK_SPEEDS = [
+  { label: '×1', milliseconds: 1000, detail: '1 шаг в секунду' },
+  { label: '×2', milliseconds: 500, detail: '2 шага в секунду' },
+  { label: '×4', milliseconds: 250, detail: '4 шага в секунду' },
+  { label: '×6', milliseconds: 167, detail: '6 шагов в секунду' },
+  { label: '×10', milliseconds: 100, detail: '10 шагов в секунду' },
+  { label: '×15', milliseconds: 67, detail: '15 шагов в секунду' },
+];
 type WorkspaceLayout = {
   editorRatio: number;
   dockHeight: number;
@@ -406,6 +414,9 @@ function App() {
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const [languageMenuPosition, setLanguageMenuPosition] = useState({ top: 0, left: 0 });
   const languagePickerRef = useRef<HTMLDivElement | null>(null);
+  const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
+  const [speedMenuPosition, setSpeedMenuPosition] = useState({ top: 0, left: 0 });
+  const speedPickerRef = useRef<HTMLDivElement | null>(null);
   const [terminalStatus, setTerminalStatus] = useState<'idle' | 'starting' | 'running' | 'exited'>('idle');
   const workspaceRef = useRef<HTMLDivElement | null>(null);
   const terminalHostRef = useRef<HTMLDivElement | null>(null);
@@ -438,6 +449,7 @@ function App() {
     ] : []),
   ];
   const selectedLanguage = languageOptions.find((language) => language.id === state.language) ?? languageOptions[0];
+  const selectedSpeed = PLAYBACK_SPEEDS.find((speed) => speed.milliseconds === playbackMs) ?? PLAYBACK_SPEEDS[1];
   const changed = viewed ? changedNames(state.history[state.cursor - 1], viewed) : new Set<string>();
 
   function updateLayout(patch: Partial<WorkspaceLayout>) {
@@ -516,6 +528,28 @@ function App() {
     requestAnimationFrame(() => languagePickerRef.current?.querySelector('button')?.focus());
   }
 
+  function toggleSpeedMenu() {
+    if (speedMenuOpen) {
+      setSpeedMenuOpen(false);
+      return;
+    }
+    const bounds = speedPickerRef.current?.getBoundingClientRect();
+    if (bounds) {
+      const menuHeight = PLAYBACK_SPEEDS.length * 47 + 12;
+      const top = window.innerHeight - bounds.bottom < menuHeight + 12
+        ? Math.max(8, bounds.top - menuHeight - 6)
+        : bounds.bottom + 6;
+      setSpeedMenuPosition({ top, left: bounds.left });
+    }
+    setSpeedMenuOpen(true);
+  }
+
+  function choosePlaybackSpeed(milliseconds: number) {
+    setPlaybackMs(milliseconds);
+    setSpeedMenuOpen(false);
+    requestAnimationFrame(() => speedPickerRef.current?.querySelector('button')?.focus());
+  }
+
   function startSplitterDrag(event: ReactPointerEvent<HTMLDivElement>, mode: 'columns' | 'dock') {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -559,14 +593,18 @@ function App() {
   }, [layout]);
 
   useEffect(() => {
-    if (!languageMenuOpen) return;
+    if (!languageMenuOpen && !speedMenuOpen) return;
     const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!languagePickerRef.current?.contains(event.target as Node)) setLanguageMenuOpen(false);
+      const target = event.target as Node;
+      if (!languagePickerRef.current?.contains(target)) setLanguageMenuOpen(false);
+      if (!speedPickerRef.current?.contains(target)) setSpeedMenuOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setLanguageMenuOpen(false);
-        languagePickerRef.current?.querySelector('button')?.focus();
+        setSpeedMenuOpen(false);
+        if (speedMenuOpen) speedPickerRef.current?.querySelector('button')?.focus();
+        else languagePickerRef.current?.querySelector('button')?.focus();
       }
     };
     document.addEventListener('pointerdown', closeOnOutsideClick);
@@ -575,7 +613,7 @@ function App() {
       document.removeEventListener('pointerdown', closeOnOutsideClick);
       document.removeEventListener('keydown', closeOnEscape);
     };
-  }, [languageMenuOpen]);
+  }, [languageMenuOpen, speedMenuOpen]);
 
   useEffect(() => {
     const host = terminalHostRef.current;
@@ -821,7 +859,12 @@ function App() {
     </div>
     <section className="timeline" aria-label="История выполнения">
       <div className="timeline-head"><strong>ИСТОРИЯ</strong><span>{state.history.length ? `Шаг ${state.cursor + 1} из ${state.history.length}` : 'Нет снимков'}</span></div>
-      <div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>←</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶'}</button><input aria-label="Шаг истории выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(event) => { setReplaying(false); state.setCursor(Number(event.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>→</button><label className="speed"><span>Скорость</span><select value={playbackMs} onChange={(event) => setPlaybackMs(Number(event.target.value))}><option value="1000">1×</option><option value="500">2×</option><option value="250">4×</option></select></label><small>{state.language === 'python' ? 'Снимки Python · без живой паузы' : 'Сохранённые остановки GDB'}</small></div>
+      <div className="timeline-controls"><button onClick={() => state.setCursor(state.cursor - 1)} disabled={state.cursor <= 0}>←</button><button onClick={() => { if (state.cursor >= state.history.length - 1) state.setCursor(0); setReplaying(!replaying); }} disabled={state.history.length < 2}>{replaying ? 'Пауза' : '▶'}</button><input aria-label="Шаг истории выполнения" type="range" min="0" max={Math.max(0, state.history.length - 1)} value={state.cursor} disabled={!state.history.length} onChange={(event) => { setReplaying(false); state.setCursor(Number(event.target.value)); }}/><button onClick={() => state.setCursor(state.cursor + 1)} disabled={state.cursor >= state.history.length - 1}>→</button>
+        <div className="speed-picker" ref={speedPickerRef}>
+          <button className="speed-picker-trigger" onClick={toggleSpeedMenu} aria-haspopup="menu" aria-expanded={speedMenuOpen} aria-label={`Скорость воспроизведения ${selectedSpeed.label}`}><Gauge size={15}/><span><small>СКОРОСТЬ</small><strong>{selectedSpeed.label}</strong></span><ChevronDown size={12} className={speedMenuOpen ? 'speed-chevron open' : 'speed-chevron'}/></button>
+          {speedMenuOpen && <div className="language-menu speed-menu" role="menu" aria-label="Скорость воспроизведения" style={{ top: speedMenuPosition.top, left: speedMenuPosition.left }}>{PLAYBACK_SPEEDS.map((speed) => <button key={speed.label} role="menuitemradio" aria-checked={playbackMs === speed.milliseconds} className={playbackMs === speed.milliseconds ? 'selected' : ''} onClick={() => choosePlaybackSpeed(speed.milliseconds)}><span className="speed-option-value">{speed.label}</span><span className="language-option-copy"><strong>{speed.label}</strong><small>{speed.detail}</small></span>{playbackMs === speed.milliseconds && <Check size={15} className="language-check"/>}</button>)}</div>}
+        </div>
+        <small>{state.language === 'python' ? 'Снимки Python · без живой паузы' : 'Сохранённые остановки GDB'}</small></div>
     </section>
     {layout.dockVisible && !layout.dockCollapsed && <div className="splitter horizontal-splitter" role="separator" aria-label="Высота нижней панели" aria-orientation="horizontal" aria-valuemin={112} aria-valuemax={500} aria-valuenow={layout.dockHeight} tabIndex={0} onPointerDown={(event) => startSplitterDrag(event, 'dock')} onPointerMove={(event) => moveSplitter(event, 'dock')} onPointerUp={stopSplitterDrag} onPointerCancel={stopSplitterDrag} onKeyDown={(event) => resizeWithKeyboard(event, 'dock')}/>}
       <section className={`bottom-dock ${layout.dockVisible ? '' : 'hidden'} ${layout.dockCollapsed ? 'collapsed' : ''}`} style={{ height: layout.dockVisible ? (layout.dockCollapsed ? 34 : layout.dockHeight) : 0 }} aria-label="Нижняя панель">
