@@ -207,6 +207,11 @@ with TRACE.open("w", encoding="utf-8") as trace_file:
         code = compile(SOURCE.read_text(encoding="utf-8"), str(SOURCE), "exec")
         sys.settrace(on_trace)
         exec(code, globals_view)
+    except IndentationError as exc:
+        if exc.filename == str(SOURCE) and exc.msg == "unexpected indent":
+            error = f"Строка {exc.lineno}: неожиданный отступ. Уберите лишние пробелы или табуляцию в начале строки. Внутри блока проверьте уровень отступа."
+        else:
+            error = "".join(traceback.format_exception(*sys.exc_info()))[-8192:]
     except TraceLimit:
         error = f"Выполнение остановлено после {MAX_EXECUTION_STEPS} строковых событий трассировки."
     except BaseException:
