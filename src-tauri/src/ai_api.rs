@@ -284,6 +284,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bounds_api_source_and_generation_by_mode() {
+        for (mode, limit, budget) in [
+            ("economy", 480, 128),
+            ("balanced", 960, 256),
+            ("accurate", 1600, 512),
+        ] {
+            let request = build_request(
+                Provider::DeepSeek,
+                "deepseek-flash",
+                "",
+                "python",
+                &"я".repeat(2000),
+                mode,
+            )
+            .unwrap();
+            assert_eq!(request.body["max_tokens"], budget);
+            assert_eq!(
+                request.body["messages"][1]["content"],
+                format!("python\n{}", "я".repeat(limit))
+            );
+        }
+    }
+
+    #[test]
     fn builds_provider_specific_endpoints_and_bodies() {
         let openai = build_request(
             Provider::OpenAi,
