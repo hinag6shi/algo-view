@@ -145,8 +145,9 @@ export function inferObjectGraph(variable: Variable): InferredGraph | undefined 
   for (const node of queue) for (const neighbor of adjacent.get(node) ?? []) if (!reached.has(neighbor)) { reached.add(neighbor); queue.push(neighbor); }
   const connected = reached.size === nodes.length;
   const isList = connected && nodes.every((node) => (adjacent.get(node)?.size ?? 0) <= 2) && edges.length >= nodes.length - 1;
-  const isTree = connected && roots.length === 1 && nodes.every((node) => node === roots[0] || incoming.get(node) === 1) && edges.length === nodes.length - 1;
-  const layout = isList ? 'list' : isTree ? 'tree' : undefined;
+  const treeFieldNames = edges.some((edge) => /left|right|child/i.test(edge.weight ?? ''));
+  const isTree = connected && roots.length === 1 && nodes.every((node) => node === roots[0] || incoming.get(node) === 1) && edges.length === nodes.length - 1 && (treeFieldNames || nodes.some((node) => (adjacent.get(node)?.size ?? 0) > 2));
+  const layout = isTree ? 'tree' : isList ? 'list' : undefined;
   const names = new Map(nodes.map((node, index) => [node, `${labels.get(node) ?? node} #${index + 1}`]));
   return {
     name: variable.name,

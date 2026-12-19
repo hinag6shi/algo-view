@@ -31,6 +31,9 @@ type State = {
 type Breakpoint = { line: number; condition: string; enabled: boolean; verified?: boolean; verificationMessage?: string };
 type WorkspaceTab = 'overview' | 'structures' | 'variables' | 'calls';
 type DockTab = 'output' | 'terminal';
+type AiModel = { id: string; name: string; size: string; license: string; source: string; installed: boolean };
+type AiRecognition = { algorithm: string; variant: string; data_structure: string; visualization: string; alternatives: string[] };
+type Flowchart = { nodes:Array<{id:number;line:number;label:string;kind:string}>; edges:Array<{from:number;to:number;label?:string|null}> };
 const PLAYBACK_SPEEDS = [
   { label: '×1', milliseconds: 1000, detail: '1 шаг в секунду' },
   { label: '×2', milliseconds: 500, detail: '2 шага в секунду' },
@@ -326,7 +329,16 @@ function CallTreeVisualization({ history }: { history: Snapshot[] }) {
   return <><h2>КАРТА ВЫЗОВОВ</h2><section className="call-tree-card"><ul>{roots.map((root) => <CallTreeBranch key={root.id} node={root}/>)}</ul><p>Дерево построено по стеку вызовов в записанных строковых событиях.</p></section></>;
 }
 
-function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; previous: Snapshot | undefined }) {
+function FlowchartVisualization({ flow, onLine }: { flow:Flowchart; onLine:(line:number)=>void }) {
+  const width=520, row=76, height=Math.max(150,flow.nodes.length*row);
+  return <article className="viz-card flowchart-viz"><div className="viz-title"><div><strong>Структура кода</strong><span>Блок-схема из синтаксиса · без значений выполнения</span></div><small>{flow.nodes.length} блоков</small></div><svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Блок-схема структуры исходного кода"><defs><marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--theme-accent)"/></marker></defs>{flow.edges.map((edge,i)=><g key={i}><line x1={width/2} y1={edge.from*row+49} x2={width/2} y2={edge.to*row+5} className="flow-edge" markerEnd="url(#flow-arrow)"/>{edge.label&&<text className="flow-branch-label" x={width/2+10} y={(edge.from+edge.to)*row/2+24}>{edge.label}</text>}</g>)}{flow.nodes.map((node)=><g key={node.id} className={`flow-node ${node.kind}`} role="button" tabIndex={0} aria-label={`Перейти к строке ${node.line}: ${node.label}`} onClick={()=>onLine(node.line)} onKeyDown={(e)=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onLine(node.line);}}}>{node.kind==='decision'?<polygon points={`260,${node.id*row+2} 415,${node.id*row+29} 260,${node.id*row+56} 105,${node.id*row+29}`}/>:<rect x={105} y={node.id*row+8} width={310} height={42} rx={node.kind==='start'?19:5}/>}<text x={260} y={node.id*row+26}>{node.label.length>48?`${node.label.slice(0,47)}…`:node.label}</text><text className="flow-line" x={260} y={node.id*row+42}>строка {node.line}</text></g>)}</svg><div className="viz-caption">Блоки и переходы вычислены по управляющим конструкциям исходного текста. Для фактического хода используйте запись исполнения.</div></article>;
+}
+
+function SnapshotCallStack({snapshot}:{snapshot:Snapshot|null}) {
+  return <article className="viz-card snapshot-stack"><div className="viz-title"><div><strong>Стек вызовов</strong><span>Кадры из выбранного снимка отладчика</span></div><small>{snapshot?.frames?.length??0} кадров</small></div>{snapshot?.frames?.length?<ol>{snapshot.frames.map((frame,index)=><li key={`${frame.id}-${index}`}><strong>{frame.name}</strong><span>строка {frame.line}</span></li>)}</ol>:<p className="viz-caption">В выбранном снимке отладчик не передал кадры стека.</p>}</article>;
+}
+
+function Visualizations({ snapshot, previous, flowchart, mode, recognition, analysisError, onMode, onLine }: { snapshot: Snapshot | null; previous: Snapshot | undefined; flowchart:Flowchart; mode:string; recognition:AiRecognition|null; analysisError:string; onMode:(mode:string)=>void; onLine:(line:number)=>void }) {
   const candidates = visualizationCandidates(snapshot);
   const indexNames = /^(i|j|k|left|right|low|high|mid|lo|hi|start|end|pivot_index)$/i;
   const positions = (snapshot?.variables ?? []).flatMap((variable) => {
@@ -364,10 +376,21 @@ function Visualizations({ snapshot, previous }: { snapshot: Snapshot | null; pre
       mapping && <MappingVisualization key={`mapping-${name}`} variable={{ ...variable, name }} entries={mapping}/> ,
     ].filter(Boolean);
   });
+  const autoFallback=candidates.some((item)=>item.graph?.layout==='tree'||item.heap)?'tree':candidates.some((item)=>item.graph)?'graph':candidates.some((item)=>item.matrix||item.mapping)?'table':candidates.some((item)=>item.sequence)?'array':candidates.some((item)=>item.categories)?'list':'flowchart';
+  const supports=(view:string)=>view==='flowchart'||(view==='call_stack'&&(snapshot?.frames?.length??0)>0)||(view==='graph'&&candidates.some((item)=>item.graph))||(view==='tree'&&candidates.some((item)=>item.graph?.layout==='tree'||item.heap))||(view==='list'&&candidates.some((item)=>item.categories||item.sequence||item.graph?.layout==='list'))||(view==='array'&&candidates.some((item)=>item.sequence))||(view==='table'&&candidates.some((item)=>item.matrix||item.mapping));
+  const automatic=recognition&&supports(recognition.visualization)?recognition.visualization:autoFallback;
+  const chosen=mode==='auto'?automatic:mode;
+  const filtered=chosen==='auto'?visualizations:visualizations.filter((card)=>{
+    const key=String((card as React.ReactElement<{key?:string}>).key??'');
+    if(chosen==='graph')return key.includes('graph-'); if(chosen==='tree')return (key.includes('graph-')&&(card as React.ReactElement<{graph?:InferredGraph}>).props.graph?.layout==='tree')||key.includes('heap-'); if(chosen==='list')return key.includes('categories-')||key.includes('array-')||(key.includes('graph-')&&(card as React.ReactElement<{graph?:InferredGraph}>).props.graph?.layout==='list'); if(chosen==='array')return key.includes('array-'); if(chosen==='table')return key.includes('matrix-')||key.includes('mapping-'); return false;
+  });
   return <section className="visualizations">
-    <h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2>
+    <div className="visualization-controls"><h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2><label>Представление<select aria-label="Режим визуализации" value={mode} onChange={(event)=>onMode(event.target.value)}><option value="auto">Auto</option><option value="graph">Граф</option><option value="tree">Дерево</option><option value="list">Список</option><option value="array">Массив</option><option value="table">Таблица</option><option value="flowchart">Блок-схема</option><option value="call_stack">Стек вызовов</option></select></label></div>
+    {recognition && mode==='auto' && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span><small>Модель предполагает: {recognition.visualization}{recognition.alternatives.length?` · также ${recognition.alternatives.join(', ')}`:''}</small></div>}
+    {analysisError&&mode==='auto'&&<p className="ai-analysis-error" role="status">{analysisError}. Используется представление по данным трассы.</p>}
     <div className="visualization-grid">
-      {visualizations.length > 0 ? visualizations : <p className="viz-empty">Сейчас нет знакомых последовательностей или графовых структур. Все значения по-прежнему доступны в инспекторе ниже.</p>}
+      {chosen==='flowchart'&&<FlowchartVisualization flow={flowchart} onLine={onLine}/>}
+      {chosen==='call_stack'?<SnapshotCallStack snapshot={snapshot}/>:filtered.length > 0 ? filtered : chosen==='flowchart'?null:<p className="viz-empty">В снимке нет данных для этого представления. Реальные значения доступны в инспекторе.</p>}
     </div>
   </section>;
 }
@@ -402,6 +425,13 @@ function App() {
   const state = useApp();
   const [appearance, setAppearance] = useState(loadAppearance);
   const [themeDialogOpen, setThemeDialogOpen] = useState(false);
+  const [aiModels, setAiModels] = useState<AiModel[]>([]);
+  const [aiSelected, setAiSelected] = useState<string>(() => localStorage.getItem('algo-view.ai-model') ?? '');
+  const [aiDownload, setAiDownload] = useState<{ id:string; done:number; total:number; cancelled:boolean; finished:boolean; error?:string } | null>(null);
+  const [aiRecognition, setAiRecognition] = useState<AiRecognition | null>(null);
+  const [flowchart, setFlowchart] = useState<Flowchart>({nodes:[],edges:[]});
+  const [visualizationMode, setVisualizationMode] = useState('auto');
+  const [aiError, setAiError] = useState('');
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const cancelPlay = useRef(false);
   const [playing, setPlaying] = useState(false);
@@ -746,6 +776,18 @@ function App() {
 
   useEffect(() => { invoke<string>('adapter_status', { language: state.language }).then(state.setAdapter).catch((error: unknown) => state.setAdapter(String(error))); }, [state.setAdapter, state.language]);
   useEffect(() => { saveAppearance(appearance.themeId, appearance.customColors); }, [appearance]);
+  useEffect(() => { invoke<AiModel[]>('ai_models').then(setAiModels).catch(() => undefined); }, []);
+  useEffect(() => { let current=true;const timer=window.setTimeout(()=>void invoke<Flowchart>('build_flowchart',{source:state.source,language:state.language}).then((flow)=>{if(current)setFlowchart(flow)}).catch(()=>setFlowchart({nodes:[],edges:[]})),120);return()=>{current=false;window.clearTimeout(timer)}; }, [state.source,state.language]);
+  useEffect(() => { void invoke('ai_select_model', { id: aiSelected || null }).catch(() => undefined); localStorage.setItem('algo-view.ai-model', aiSelected); }, [aiSelected]);
+  useEffect(() => {
+    if (!aiDownload) return;
+    const timer = window.setInterval(() => invoke<{id:string;done:number;total:number;cancelled:boolean;finished:boolean;error?:string}|null>('ai_download_status').then((status) => {
+      if (status?.finished) {setAiDownload(null);if(status.error)setAiError(`Не удалось скачать модель: ${status.error}`);void invoke<AiModel[]>('ai_models').then(setAiModels);window.clearInterval(timer);return;}
+      setAiDownload(status);
+      if (!status) { void invoke<AiModel[]>('ai_models').then(setAiModels); window.clearInterval(timer); }
+    }).catch(() => undefined), 400);
+    return () => window.clearInterval(timer);
+  }, [!!aiDownload]);
   useEffect(() => {
     const channel = (hex: string, start: number) => Number.parseInt(hex.slice(start, start + 2), 16);
     const light = (channel(activeTheme.background, 1) * 299 + channel(activeTheme.background, 3) * 587 + channel(activeTheme.background, 5) * 114) / 1000 > 145;
@@ -800,6 +842,7 @@ function App() {
 
   async function run() {
     state.beginRun(); state.setBusy(true);
+    setAiRecognition(null); setAiError('');
     try {
       if (state.language === 'python') {
         const trace = await invoke<{ snapshots: Snapshot[] }>('trace_python', { source: state.source, maxSteps: 300, breakpoints, stdinData, workingDirectory });
@@ -809,6 +852,10 @@ function App() {
         const snapshot = await invoke<Snapshot>('start_debug', { source: state.source, language: state.language, breakpoints, stdinData, workingDirectory });
         state.verifyBreakpoints(state.language, snapshot.breakpoints);
         state.setResult(snapshot);
+      }
+      if (aiSelected) {
+        try { setAiRecognition(await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language })); }
+        catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
       }
     }
     catch (error) { state.setError(String(error)); }
@@ -894,7 +941,7 @@ function App() {
     <div className={`workspace ${layout.openWorkspaceTabs.length === 0 ? 'editor-only' : ''}`} ref={workspaceRef} style={{ gridTemplateColumns: layout.openWorkspaceTabs.length === 0 ? 'minmax(0, 1fr)' : `${layout.editorRatio}fr 6px ${1 - layout.editorRatio}fr` }}>
       <section className="editor-pane" aria-label="Редактор кода">
         <div className="pane-heading"><span className="pane-title">РЕДАКТОР</span><span className="file-name">{state.language === 'python' ? 'main.py' : state.language === 'cpp' ? 'main.cpp' : 'main.rs'}</span></div>
-        <div className="editor-host"><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => state.setSource(value ?? '')} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 12 }, wordWrap: 'off', renderLineHighlight: 'line', lineNumbersMinChars: 3, contextmenu: true }} /></div>
+      <div className="editor-host"><Editor height="100%" language={state.language} theme={editorThemeName} value={state.source} onChange={(value) => { setAiRecognition(null);state.setSource(value ?? ''); }} onMount={(mountedEditor) => { setEditor(mountedEditor); mountedEditor.onMouseDown((event) => { if ((event.target.type === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS || event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) && event.target.position) state.toggleBreakpoint(event.target.position.lineNumber); }); }} options={{ fontSize: 14, glyphMargin: true, minimap: { enabled: false }, automaticLayout: true, scrollBeyondLastLine: false, padding: { top: 12 }, wordWrap: 'off', renderLineHighlight: 'line', lineNumbersMinChars: 3, contextmenu: true }} /></div>
       </section>
       {layout.openWorkspaceTabs.length > 0 && <div className="splitter vertical-splitter" role="separator" aria-label="Размер редактора и области состояния" aria-orientation="vertical" aria-valuemin={40} aria-valuemax={80} aria-valuenow={Math.round(layout.editorRatio * 100)} tabIndex={0} onPointerDown={(event) => startSplitterDrag(event, 'columns')} onPointerMove={(event) => moveSplitter(event, 'columns')} onPointerUp={stopSplitterDrag} onPointerCancel={stopSplitterDrag} onKeyDown={(event) => resizeWithKeyboard(event, 'columns')}/>}
       {layout.openWorkspaceTabs.length > 0 && <>
@@ -906,7 +953,7 @@ function App() {
         <div className="visual-content">
           {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; выполнение и вывод программы не меняются.</div>}
           {layout.workspaceTab === 'overview' && <section id="workspace-overview" role="tabpanel" className="tab-content"><div className="visual-intro">Выберите строку в истории, чтобы сопоставить снимок с кодом. Перемотка показывает сохранённые состояния.</div>{state.history.length > 0 ? <><RuntimePatterns history={state.history.slice(0, state.cursor + 1)}/><ExecutionMap history={state.history.slice(0, state.cursor + 1)} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/></> : <div className="empty">Запустите программу, чтобы записать её реальные состояния.</div>}</section>}
-          {layout.workspaceTab === 'structures' && <section id="workspace-structures" role="tabpanel" className="tab-content">{viewed ? <Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]}/> : <div className="empty">Структуры появятся после запуска программы.</div>}</section>}
+          {layout.workspaceTab === 'structures' && <section id="workspace-structures" role="tabpanel" className="tab-content">{viewed ? <Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]} flowchart={flowchart} mode={visualizationMode} recognition={aiRecognition} analysisError={aiError} onMode={setVisualizationMode} onLine={(line)=>editor?.revealLineInCenter(line)}/> : <div className="empty">Структуры появятся после запуска программы.</div>}</section>}
           {layout.workspaceTab === 'variables' && <section id="workspace-variables" role="tabpanel" className="tab-content">{viewed?.variables?.length ? <div className="variable-grid">{viewed.variables.map((variable, index) => <VariableView key={`${variable.name}-${index}`} variable={variable} changed={changed.has(variable.name)}/>)}</div> : <div className="empty">Для выбранного снимка нет доступных переменных.</div>}</section>}
           {layout.workspaceTab === 'calls' && <section id="workspace-calls" role="tabpanel" className="tab-content"><CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/><h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div></section>}
         </div>
@@ -950,6 +997,15 @@ function App() {
           ['background', 'Фон'], ['panel', 'Панели'], ['accent', 'Акцент'], ['text', 'Текст'],
         ] as [keyof ThemeBase, string][]).map(([key, label]) => <label key={key}>{label}<input type="color" value={appearance.customColors[key]} aria-label={label} onChange={(event) => setAppearance((current) => ({ themeId: 'custom', customColors: { ...current.customColors, [key]: event.target.value } }))}/></label>)}</div>
         <div className="theme-dialog-note">Выбор сохраняется на этом компьютере. Изменения цветов кода применяются и в редакторе.</div>
+        <section className="ai-settings" aria-labelledby="ai-settings-title">
+          <p className="theme-custom-title" id="ai-settings-title">Локальный анализ алгоритмов</p>
+          <label className="ai-model-select">Модель<select value={aiSelected} onChange={(event) => setAiSelected(event.target.value)}><option value="">Отключён · приложение работает без модели</option>{aiModels.filter((model) => model.installed).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>
+          <p className="ai-settings-help">Модель анализирует только тип алгоритма и рекомендует представление. Значения и состояния берутся из отладочной трассировки.</p>
+          <div className="ai-model-list">{aiModels.map((model) => <article key={model.id}><div><strong>{model.name}</strong><span>{model.size} · {model.license} · {model.source}</span></div>{model.installed ? <button disabled={!!aiDownload} onClick={() => void invoke('ai_remove_model',{id:model.id}).then(() => {if(aiSelected===model.id)setAiSelected('');return invoke<AiModel[]>('ai_models').then(setAiModels);})}>Удалить</button> : <button disabled={!!aiDownload} onClick={() => { void invoke('ai_start_download',{id:model.id}).then(() => setAiDownload({id:model.id,done:0,total:0,cancelled:false,finished:false})).catch((e:unknown)=>setAiError(String(e))); }}>Скачать</button>}</article>)}</div>
+          <button className="ai-import" disabled={!!aiDownload} onClick={async () => {const file=await open({multiple:false,filters:[{name:'GGUF',extensions:['gguf']}],title:'Импортировать GGUF-модель'});if(typeof file==='string'){try{await invoke('ai_import_model',{path:file});await invoke<AiModel[]>('ai_models').then(setAiModels);}catch(e){setAiError(String(e));}}}}>Импортировать файл GGUF…</button>
+          {aiDownload && <div className="ai-download" role="status"><span>{aiDownload.cancelled?'Отмена загрузки…':`Загрузка модели · ${aiDownload.total ? `${Math.floor(aiDownload.done/aiDownload.total*100)}%` : `${Math.floor(aiDownload.done/1024/1024)} MiB`}`}</span><progress max={aiDownload.total || 1} value={aiDownload.total ? aiDownload.done : 0}/><button disabled={aiDownload.cancelled} onClick={() => { void invoke('ai_cancel_download'); }}>Отменить</button></div>}
+          {aiError && <p className="ai-settings-error" role="alert">{aiError}</p>}
+        </section>
       </section>
     </div>}
   </main>;

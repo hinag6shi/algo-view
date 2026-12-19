@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { appendSnapshot, changedNames, executionActivity, inferGraph, isSequence, mappingEntries, type Snapshot, type Variable } from './trace.ts';
+import { appendSnapshot, changedNames, executionActivity, inferGraph, inferObjectGraph, isSequence, mappingEntries, type Snapshot, type Variable } from './trace.ts';
 import { analyzeRuntimePatterns } from './patterns.ts';
 
 const element = (name: string, value: string): Variable => ({ name, value, variablesReference: 0 });
@@ -52,6 +52,14 @@ test('recognizes sorting only when real snapshots preserve values and reduce dis
   assert.match(patterns[0]!.evidence.join(' '), /тот же набор значений/);
   const nameOnly: Snapshot[] = [{ status: 'stopped', variables: [element('heap', '4')] }, { status: 'stopped', variables: [element('heap', '3')] }];
   assert.equal(analyzeRuntimePatterns(nameOnly).some((pattern) => pattern.title.includes('сортиров')), false);
+  const variants = [
+    [[3, 9, 5, 7], [9, 3, 7, 5], [9, 7, 3, 5], [9, 7, 5, 3]],
+    [[4, 1, 4, 2], [1, 4, 4, 2], [1, 4, 2, 4], [1, 2, 4, 4]],
+  ];
+  for (const samples of variants) {
+    const trace:Snapshot[]=samples.map((values)=>({status:'stopped',variables:[{...element('items','{...}'),children:values.map((value,index)=>element(`[${index}]`,String(value)))}]}));
+    assert.equal(analyzeRuntimePatterns(trace).some((pattern)=>pattern.title.includes('сортиров')),true);
+  }
 });
 test('recognizes binary search from sorted data and a shrinking midpoint interval', () => {
   const array = [2, 4, 6, 8, 10, 12, 14];
@@ -86,9 +94,22 @@ test('requires a graph, growing visited state and a changing frontier to infer t
     { ...element('visited', '{...}'), type: 'set', children: visited.map((value, index) => element(String(index), value)) },
     { ...element('queue', '{...}'), type: 'deque', children: queue.map((value, index) => element(String(index), value)) },
   ] }));
-  assert.equal(analyzeRuntimePatterns(history).some((pattern) => pattern.title === 'Наблюдается обход графа'), true);
+  assert.equal(analyzeRuntimePatterns(history).some((pattern) => pattern.title === 'Возможен обход в ширину (BFS)'), true);
+  const depthStates = [['0'], ['0', '2'], ['0', '2', '1'], ['0', '2', '1']];
+  const depthHistory: Snapshot[] = depthStates.map((visited, index) => ({ status:'stopped', variables:[graph,
+    { ...element('visited','{...}'),type:'set',children:visited.map((value,i)=>element(String(i),value)) },
+    { ...element('stack','{...}'),type:'list',children:(index<2?['1','2']:index===2?['1']:[]).map((value,i)=>element(String(i),value)) },
+  ] }));
+  assert.equal(analyzeRuntimePatterns(depthHistory).some((pattern) => pattern.title === 'Возможен обход в глубину (DFS)'), true);
   const noGraph = history.map((snapshot) => ({ ...snapshot, variables: snapshot.variables?.slice(1) }));
   assert.equal(analyzeRuntimePatterns(noGraph).some((pattern) => pattern.title === 'Наблюдается обход графа'), false);
+});
+test('classifies observed object-reference tree and linked-list shapes', () => {
+  const leaf=(id:string):Variable=>({name:id,type:'Node',value:'Node',objectId:id,variablesReference:0,children:[]});
+  const tree:Variable={...leaf('root'),children:[{...leaf('left'),name:'left'},{...leaf('right'),name:'right'}]};
+  const list:Variable={...leaf('head'),children:[{...leaf('middle'),name:'next',children:[{...leaf('tail'),name:'next'}]}]};
+  assert.equal(inferObjectGraph(tree)?.layout,'tree');
+  assert.equal(inferObjectGraph(list)?.layout,'list');
 });
 test('reports converging indices as a candidate, without assigning algorithm semantics', () => {
   const history: Snapshot[] = [[0, 5], [1, 4], [2, 3], [3, 2]].map(([left, right]) => ({ status: 'stopped', variables: [

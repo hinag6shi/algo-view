@@ -180,10 +180,12 @@ function graphTraversalPattern(history: Snapshot[]): RuntimePattern | undefined 
   }
   if (!growsMonotonically || growthSteps < 2 || frontierChanges < 2) return undefined;
   const frontier = frontierSnapshots.find(({ variable }) => !!variable)!.variable!;
-  const kind = /queue|deque/i.test(`${frontier.name} ${frontier.type ?? ''}`) ? 'очередь' : /stack/i.test(`${frontier.name} ${frontier.type ?? ''}`) ? 'стек' : 'рабочий набор';
+  const queueBased = /queue|deque/i.test(`${frontier.name} ${frontier.type ?? ''}`);
+  const stackBased = /stack/i.test(`${frontier.name} ${frontier.type ?? ''}`);
+  const kind = queueBased ? 'очередь' : stackBased ? 'стек' : 'рабочий набор';
   return {
-    id: 'graph-traversal', title: 'Наблюдается обход графа', confidence: 'possible',
-    evidence: [`В состоянии найден граф, набор посещённых вершин рос монотонно в ${growthSteps} шагах.`, `Содержимое «${frontier.name}» (${kind}) менялось в ${frontierChanges} переходах.`, 'Классификация использует динамику структур и имена контейнеров как подсказки; тип обхода не считается доказанным.'],
+    id: 'graph-traversal', title: queueBased ? 'Возможен обход в ширину (BFS)' : stackBased ? 'Возможен обход в глубину (DFS)' : 'Наблюдается обход графа', confidence: 'possible',
+    evidence: [`В состоянии найден граф, набор посещённых вершин рос монотонно в ${growthSteps} шагах.`, `Содержимое «${frontier.name}» (${kind}) менялось в ${frontierChanges} переходах.`, 'Контейнер frontier подсказывает порядок обхода, но сам по себе не доказывает алгоритм.'],
   };
 }
 
