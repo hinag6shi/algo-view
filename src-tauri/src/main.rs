@@ -1,13 +1,65 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod ai;
 mod debug;
 mod python_trace;
+mod syntax;
 mod terminal;
+use ai::ModelManager;
 use debug::SessionManager;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use terminal::TerminalManager;
+
+#[tauri::command]
+fn ai_models(state: State<'_, ModelManager>) -> Vec<ai::ModelInfo> {
+    state.catalog()
+}
+#[tauri::command]
+fn ai_start_download(state: State<'_, ModelManager>, id: String) -> Result<(), String> {
+    state.start_download(id)
+}
+#[tauri::command]
+fn ai_download_status(state: State<'_, ModelManager>) -> Option<ai::DownloadInfo> {
+    state.download_status()
+}
+#[tauri::command]
+fn ai_cancel_download(state: State<'_, ModelManager>) {
+    state.cancel_download();
+}
+#[tauri::command]
+fn ai_import_model(state: State<'_, ModelManager>, path: String) -> Result<ai::ModelInfo, String> {
+    state.import(path)
+}
+#[tauri::command]
+fn ai_remove_model(state: State<'_, ModelManager>, id: String) -> Result<(), String> {
+    ai::unload_model();
+    state.remove(id)
+}
+#[tauri::command]
+fn ai_select_model(state: State<'_, ModelManager>, id: Option<String>) -> Result<(), String> {
+    ai::unload_model();
+    state.set_selected(id)
+}
+#[tauri::command]
+async fn ai_analyze(
+    state: State<'_, ModelManager>,
+    source: String,
+    language: String,
+) -> Result<ai::Recognition, String> {
+    let path = state
+        .selected_path()
+        .ok_or("AI отключён: выберите или импортируйте локальную GGUF-модель")?;
+    tauri::async_runtime::spawn_blocking(move || ai::analyze(&path, &language, &source))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn build_flowchart(source: String, language: String) -> Result<syntax::Flowchart, String> {
+    syntax::build(&source, &language)
+}
 
 #[cfg(not(windows))]
 fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
@@ -231,6 +283,11 @@ async fn debug_control(state: State<'_, SessionManager>, command: String) -> Res
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let root = app.path().app_data_dir()?.join("models");
+            app.manage(ModelManager::new(root));
+            Ok(())
+        })
         .manage(SessionManager::default())
         .manage(TerminalManager::default())
         .invoke_handler(tauri::generate_handler![
@@ -242,7 +299,16 @@ fn main() {
             terminal_start,
             terminal_write,
             terminal_resize,
-            terminal_stop
+            terminal_stop,
+            ai_models,
+            ai_start_download,
+            ai_download_status,
+            ai_cancel_download,
+            ai_import_model,
+            ai_remove_model,
+            ai_select_model,
+            ai_analyze,
+            build_flowchart
         ])
         .run(tauri::generate_context!())
         .expect("failed to run algo-view");
