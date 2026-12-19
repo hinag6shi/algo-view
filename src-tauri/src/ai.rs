@@ -296,7 +296,7 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
         }
     }
     let tokens = loop {
-        let prompt=format!("<|im_start|>system\nClassify code. Return JSON [algorithm name,variant,structure,view,alternative], e.g. [\"Quick Sort\",\"recursive\",\"array\",\"array\",\"call_stack\"]. FIFO=BFS, LIFO=DFS. View: graph/tree/list/array/table/flowchart/call_stack. Unknown if unsure.<|im_end|>\n<|im_start|>user\n{code}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+        let prompt=format!("<|im_start|>system\nClassify code. Return JSON [algorithm name,variant,structure,view,alternative], e.g. [\"Quick Sort\",\"recursive\",\"array\",\"array\",\"call_stack\"]. FIFO=BFS, LIFO=DFS. Node.next implies linked list, left or right child implies tree. View: graph/tree/list/array/table/flowchart/call_stack. Unknown if unsure.<|im_end|>\n<|im_start|>user\n{code}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
         let tokens = model.vocab().tokenize(prompt.as_bytes(), true, true);
         if tokens.len() <= 896 {
             break tokens;
@@ -330,7 +330,7 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
         ctx.decode(&mut batch).map_err(|e| format!("{e:?}"))?;
     }
     let grammar = r#"root ::= "[" str "," " "? str "," " "? str "," " "? view "," " "? view "]"
-str ::= ["] [^"\\\n]{1,64} ["]
+str ::= ["] [A-Za-z] [^"\\\n]{0,63} ["]
 view ::= ["] ("graph" | "tree" | "list" | "array" | "table" | "flowchart" | "call_stack") ["]
 "#;
     let mut sampler = LlamaSampler::chain_simple([

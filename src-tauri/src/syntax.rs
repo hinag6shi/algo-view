@@ -368,6 +368,9 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
         &["function_definition", "function_item"],
         &mut functions,
     );
+    if functions.len() > 1 {
+        return None;
+    }
     let scope = functions.last().copied().unwrap_or(root);
     let name = scope
         .child_by_field_name("name")
@@ -379,12 +382,21 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
         .and_then(|n| n.utf8_text(source.as_bytes()).ok());
     let mut stack = vec![scope];
     let mut ids = std::collections::HashSet::new();
+    let mut fields = std::collections::HashSet::new();
     let mut loops = 0;
     let mut indexed = 0;
     let mut recursive = 0;
     let mut compare = false;
     let mut writes = false;
     while let Some(n) = stack.pop() {
+        if matches!(n.kind(), "attribute" | "field_expression") {
+            if let Some(field) = n
+                .child_by_field_name("attribute")
+                .or_else(|| n.child_by_field_name("field"))
+            {
+                fields.insert(field.utf8_text(source.as_bytes()).ok()?);
+            }
+        }
         match n.kind() {
             "identifier" | "field_identifier" | "type_identifier" => {
                 ids.insert(n.utf8_text(source.as_bytes()).ok()?);
@@ -416,7 +428,9 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
     let has = |names: &[&str]| names.iter().any(|n| ids.contains(n));
     let traversal = indexed > 0 && has(&["seen", "visited", "explored"]) && loops > 0;
     let (algorithm, variant, structure, view, alt) = if traversal
-        && has(&["popleft", "pop_front", "front"])
+        && (fields.contains("popleft")
+            || fields.contains("pop_front")
+            || (fields.contains("front") && fields.contains("pop")))
     {
         ("BFS", "FIFO", "graph", "graph", "list")
     } else if traversal
@@ -430,9 +444,13 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
             "graph",
             "call_stack",
         )
-    } else if has(&["left", "right"]) && recursive > 0 && indexed == 0 && !has(&["mid", "middle"]) {
+    } else if (fields.contains("left") || fields.contains("right"))
+        && recursive > 0
+        && indexed == 0
+        && !has(&["mid", "middle"])
+    {
         ("Tree traversal", "recursive", "tree", "tree", "call_stack")
-    } else if has(&["next"]) && loops > 0 && has(&["Node", "head", "value"]) {
+    } else if fields.contains("next") && loops > 0 && has(&["Node", "head", "value"]) {
         ("Traversal", "iterative", "linked list", "list", "flowchart")
     } else if loops >= 2 && indexed >= 3 && compare && (writes || has(&["swap"])) {
         ("Sorting", "comparison", "array", "array", "flowchart")
@@ -451,4 +469,21 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
         visualization: view.into(),
         alternatives: vec![alt.into()],
     })
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::classify;
+    #[test]
+    fn distinguishes_frontier_operations() {
+        for (op, expected) in [("pop", "DFS"), ("popleft", "BFS")] {
+            let source=format!("while stack:\n v=stack.{op}()\n for w in adj[v]:\n  if w not in visited: stack.append(w)");
+            assert_eq!(classify(&source, "python").unwrap().algorithm, expected);
+        }
+    }
+    #[test]
+    fn avoids_guessing_from_comments_and_unrelated_names() {
+        assert!(classify("# BFS queue.popleft()\nvisited = graph[0]", "python").is_none());
+        assert!(classify("def a(): return 1\ndef b(): return b()", "python").is_none());
+    }
 }
