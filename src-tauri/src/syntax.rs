@@ -207,7 +207,7 @@ fn is_statement(k: &str) -> bool {
         )
 }
 
-pub fn build(source: &str, language: &str) -> Result<Flowchart, String> {
+fn parse(source: &str, language: &str) -> Result<tree_sitter::Tree, String> {
     let mut parser = tree_sitter::Parser::new();
     let grammar = match language {
         "python" => tree_sitter_python::LANGUAGE,
@@ -221,6 +221,11 @@ pub fn build(source: &str, language: &str) -> Result<Flowchart, String> {
     let tree = parser
         .parse(source, None)
         .ok_or("Не удалось разобрать исходный код")?;
+    Ok(tree)
+}
+
+pub fn build(source: &str, language: &str) -> Result<Flowchart, String> {
+    let tree = parse(source, language)?;
     let root = tree.root_node();
     let nodes = named_children(root)
         .into_iter()
@@ -347,4 +352,103 @@ mod tests {
                 .all(|e| e.from < flow.nodes.len() && e.to < flow.nodes.len()));
         }
     }
+}
+
+use crate::ai::Recognition;
+
+pub fn classify(source: &str, language: &str) -> Option<Recognition> {
+    let tree = parse(source, language).ok()?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return None;
+    }
+    let mut functions = vec![];
+    collect_kinds(
+        root,
+        &["function_definition", "function_item"],
+        &mut functions,
+    );
+    let scope = functions.last().copied().unwrap_or(root);
+    let name = scope
+        .child_by_field_name("name")
+        .or_else(|| {
+            scope
+                .child_by_field_name("declarator")?
+                .child_by_field_name("declarator")
+        })
+        .and_then(|n| n.utf8_text(source.as_bytes()).ok());
+    let mut stack = vec![scope];
+    let mut ids = std::collections::HashSet::new();
+    let mut loops = 0;
+    let mut indexed = 0;
+    let mut recursive = 0;
+    let mut compare = false;
+    let mut writes = false;
+    while let Some(n) = stack.pop() {
+        match n.kind() {
+            "identifier" | "field_identifier" | "type_identifier" => {
+                ids.insert(n.utf8_text(source.as_bytes()).ok()?);
+            }
+            "for_statement" | "while_statement" | "for_expression" | "while_expression"
+            | "for_range_loop" => loops += 1,
+            "subscript" | "subscript_expression" | "index_expression" => indexed += 1,
+            "call" | "call_expression"
+                if name.is_some()
+                    && n.child_by_field_name("function")
+                        .and_then(|f| f.utf8_text(source.as_bytes()).ok())
+                        == name =>
+            {
+                recursive += 1
+            }
+            "comparison_operator" | "binary_expression" => {
+                compare |= n.utf8_text(source.as_bytes()).ok()?.contains(['<', '>'])
+            }
+            "assignment" | "assignment_expression" => {
+                writes |= n
+                    .child_by_field_name("left")
+                    .is_some_and(|a| a.utf8_text(source.as_bytes()).unwrap_or("").contains('['))
+            }
+            "comment" | "string" | "string_literal" => continue,
+            _ => {}
+        }
+        stack.extend(named_children(n));
+    }
+    let has = |names: &[&str]| names.iter().any(|n| ids.contains(n));
+    let traversal = indexed > 0 && has(&["seen", "visited", "explored"]) && loops > 0;
+    let (algorithm, variant, structure, view, alt) = if traversal
+        && has(&["popleft", "pop_front", "front"])
+    {
+        ("BFS", "FIFO", "graph", "graph", "list")
+    } else if traversal
+        && (recursive > 0
+            || (has(&["pop"]) && has(&["append", "push"]) && has(&["stack", "Stack"])))
+    {
+        (
+            "DFS",
+            if recursive > 0 { "recursive" } else { "LIFO" },
+            "graph",
+            "graph",
+            "call_stack",
+        )
+    } else if has(&["left", "right"]) && recursive > 0 && indexed == 0 && !has(&["mid", "middle"]) {
+        ("Tree traversal", "recursive", "tree", "tree", "call_stack")
+    } else if has(&["next"]) && loops > 0 && has(&["Node", "head", "value"]) {
+        ("Traversal", "iterative", "linked list", "list", "flowchart")
+    } else if loops >= 2 && indexed >= 3 && compare && (writes || has(&["swap"])) {
+        ("Sorting", "comparison", "array", "array", "flowchart")
+    } else if recursive > 0 {
+        if recursive > 1 && indexed >= 2 {
+            return None;
+        }
+        ("Recursion", "recursive", "stack", "call_stack", "flowchart")
+    } else {
+        return None;
+    };
+    Some(Recognition {
+        algorithm: algorithm.into(),
+        variant: variant.into(),
+        data_structure: structure.into(),
+        visualization: view.into(),
+        alternatives: vec![alt.into()],
+    })
 }

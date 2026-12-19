@@ -88,6 +88,11 @@ async fn ai_analyze_api(
 }
 
 #[tauri::command]
+fn classify_source(source: String, language: String) -> Option<ai::Recognition> {
+    syntax::classify(&source, &language)
+}
+
+#[tauri::command]
 fn build_flowchart(source: String, language: String) -> Result<syntax::Flowchart, String> {
     syntax::build(&source, &language)
 }
@@ -343,6 +348,7 @@ fn main() {
             ai_save_api_key,
             ai_delete_api_key,
             ai_analyze_api,
+            classify_source,
             build_flowchart
         ])
         .run(tauri::generate_context!())

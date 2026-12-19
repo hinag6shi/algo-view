@@ -165,14 +165,25 @@ function graphTraversalState(snapshot: Snapshot | null, graph: InferredGraph) {
   const visitedVariable = variables.find((variable) => /^(visited|seen|explored|discovered)$/i.test(variable.name.replace(/^['"]|['"]$/g, '')));
   const frontierVariable = variables.find((variable) => /^(queue|stack|frontier|worklist|pending)$/i.test(variable.name.replace(/^['"]|['"]$/g, '')));
   const validNodes = new Set(graph.nodes);
-  const visited = new Set(collectionLabels(visitedVariable).filter((value) => validNodes.has(value)));
+  const flags = visitedVariable?.children ?? [];
+  const labels = flags.length && flags.every(item => /^(true|false)$/i.test(item.value))
+    ? flags.flatMap((item,i) => /^true$/i.test(item.value) ? [visitedVariable?.type==='dict' ? item.name.replace(/^['"]|['"]$/g,'') : String(i)] : [])
+    : collectionLabels(visitedVariable);
+  const visited = new Set(labels.filter(value => validNodes.has(value)));
+  const scalar = (pattern:RegExp) => {
+    const variable=variables.find(v=>pattern.test(v.name));
+    return variable && displayScalar(variable);
+  };
+  const from=scalar(/^(current|node|vertex|v|u)$/i);
+  const to=scalar(/^(neighbor|neighbour|n|next_vertex)$/i);
+  const active=from && to && frontierVariable && visitedVariable ? JSON.stringify([from,to]) : undefined;
   const frontier = new Set(collectionLabels(frontierVariable).filter((value) => validNodes.has(value)));
   const frontierName = frontierVariable?.name.toLowerCase() ?? '';
   const traversalLabel = /stack/.test(frontierName) ? 'DFS-подобный обход' : /queue/.test(frontierName) ? 'BFS-подобный обход' : undefined;
-  return { visited, frontier, traversalLabel, matchedBy: visitedVariable?.name };
+  return { active, visited, frontier, traversalLabel, matchedBy: visitedVariable?.name };
 }
 
-function GraphVisualization({ graph, index, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>(), visitedNodes = new Set<string>(), frontierNodes = new Set<string>(), traversalLabel }: { graph: InferredGraph; index: number; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string>; visitedNodes?: Set<string>; frontierNodes?: Set<string>; traversalLabel?: string }) {
+function GraphVisualization({ graph, index, activeEdge, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>(), visitedNodes = new Set<string>(), frontierNodes = new Set<string>(), traversalLabel }: { graph: InferredGraph; index: number; activeEdge?:string; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string>; visitedNodes?: Set<string>; frontierNodes?: Set<string>; traversalLabel?: string }) {
   const visibleNodes = graph.nodes.slice(0, 64);
   const allEdges = graph.directed ? graph.edges : graph.edges.filter((edge, edgeIndex, edges) => {
     const reverse = edges.findIndex((candidate, candidateIndex) => candidateIndex !== edgeIndex && candidate.from === edge.to && candidate.to === edge.from && candidate.weight === edge.weight);
@@ -256,13 +267,14 @@ function GraphVisualization({ graph, index, changedEdges = new Set<string>(), ma
         const endY = to.y - (to.y - controlY) / endLength * 23;
         const middleX = (startX + 2 * controlX + endX) / 4;
         const middleY = (startY + 2 * controlY + endY) / 4;
+        const active = activeEdge === JSON.stringify([edge.from,edge.to]);
         const isChanged = changedEdges.has(JSON.stringify([edge.from, edge.to, edge.weight ?? '']));
         return <g key={`${edge.from}-${edge.to}-${edgeIndex}`}>
           {selfEdge
-            ? <path className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${from.x - 8} ${from.y - 17} C ${from.x - 42} ${from.y - 60}, ${from.x + 42} ${from.y - 60}, ${from.x + 8} ${from.y - 17}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
+            ? <path className={`graph-edge ${active ? "edge-current" : ""} ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${from.x - 8} ${from.y - 17} C ${from.x - 42} ${from.y - 60}, ${from.x + 42} ${from.y - 60}, ${from.x + 8} ${from.y - 17}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
             : group.length > 1 || controlOffset !== 0
-              ? <path className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${startX} ${startY} Q ${controlX} ${controlY} ${endX} ${endY}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
-              : <line className={`graph-edge ${isChanged ? 'graph-edge-changed' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>}
+              ? <path className={`graph-edge ${active ? "edge-current" : ""} ${isChanged ? 'graph-edge-changed' : ''}`} d={`M ${startX} ${startY} Q ${controlX} ${controlY} ${endX} ${endY}`} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>
+              : <line className={`graph-edge ${active ? "edge-current" : ""} ${isChanged ? 'graph-edge-changed' : ''}`} x1={startX} y1={startY} x2={endX} y2={endY} markerEnd={graph.directed ? `url(#${markerId})` : undefined}/>}
           {edge.weight !== undefined && <text className="graph-weight" x={middleX} y={middleY - 5}>{edge.weight}</text>}
         </g>;
       })}
@@ -374,7 +386,7 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
       }
     }
     return [
-      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={[...new Set([...matchedBy, ...(traversal?.matchedBy ? [traversal.matchedBy] : [])])]} visitedNodes={traversal?.visited} frontierNodes={traversal?.frontier} traversalLabel={traversal?.traversalLabel} nodeDetails={nodeDetails}/> ,
+      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} activeEdge={traversal?.active} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={[...new Set([...matchedBy, ...(traversal?.matchedBy ? [traversal.matchedBy] : [])])]} visitedNodes={traversal?.visited} frontierNodes={traversal?.frontier} traversalLabel={traversal?.traversalLabel} nodeDetails={nodeDetails}/> ,
       matrix && <MatrixVisualization key={`matrix-${name}`} variable={{ ...variable, name }} values={matrix} changed={changedMatrixCells(previous, snapshot!, path)}/> ,
       sequence && <ArrayVisualization key={`array-${name}`} variable={{ ...variable, name }} values={sequence} changed={changedSequenceIndices(previous, snapshot!, path)} positions={positions.filter((position) => position.index >= 0 && position.index < sequence.length)}/> ,
       heap && <HeapVisualization key={`heap-${name}`} variable={{ ...variable, name }} values={heap}/> ,
@@ -382,9 +394,9 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
       mapping && <MappingVisualization key={`mapping-${name}`} variable={{ ...variable, name }} entries={mapping}/> ,
     ].filter(Boolean);
   });
-  const autoFallback=candidates.some((item)=>item.graph?.layout==='tree'||item.heap)?'tree':candidates.some((item)=>item.graph)?'graph':candidates.some((item)=>item.matrix||item.mapping)?'table':candidates.some((item)=>item.sequence)?'array':candidates.some((item)=>item.categories)?'list':'flowchart';
+  const autoFallback=candidates.some((item)=>item.graph?.layout==='tree'||item.heap)?'tree':candidates.some(item=>item.graph?.layout==='list')?'list':candidates.some((item)=>item.graph)?'graph':candidates.some((item)=>item.matrix||item.mapping)?'table':candidates.some((item)=>item.sequence)?'array':candidates.some((item)=>item.categories)?'list':snapshot?.frames?.some((f,i,a)=>a.findIndex(x=>x.name===f.name)!==i)?'call_stack':'flowchart';
   const supports=(view:string)=>view==='flowchart'||(view==='call_stack'&&(snapshot?.frames?.length??0)>0)||(view==='graph'&&candidates.some((item)=>item.graph))||(view==='tree'&&candidates.some((item)=>item.graph?.layout==='tree'||item.heap))||(view==='list'&&candidates.some((item)=>item.categories||item.sequence||item.graph?.layout==='list'))||(view==='array'&&candidates.some((item)=>item.sequence))||(view==='table'&&candidates.some((item)=>item.matrix||item.mapping));
-  const automatic=recognition&&supports(recognition.visualization)?recognition.visualization:autoFallback;
+  const automatic=recognition && supports(recognition.visualization) ? recognition.visualization : autoFallback;
   const chosen=mode==='auto'?automatic:mode;
   const filtered=chosen==='auto'?visualizations:visualizations.filter((card)=>{
     const key=String((card as React.ReactElement<{key?:string}>).key??'');
@@ -392,7 +404,7 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
   });
   return <section className="visualizations">
     <div className="visualization-controls"><h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2><label>Представление<select aria-label="Режим визуализации" value={mode} onChange={(event)=>onMode(event.target.value)}><option value="auto">Auto</option><option value="graph">Граф</option><option value="tree">Дерево</option><option value="list">Список</option><option value="array">Массив</option><option value="table">Таблица</option><option value="flowchart">Блок-схема</option><option value="call_stack">Стек вызовов</option></select></label></div>
-    {recognition && mode==='auto' && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span><small>Модель предполагает: {recognition.visualization}{recognition.alternatives.length?` · также ${recognition.alternatives.join(', ')}`:''}</small></div>}
+    {recognition && mode==='auto' && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span><small>Рекомендация: {recognition.visualization}{recognition.alternatives.length?` · также ${recognition.alternatives.join(', ')}`:''}</small></div>}
     {analysisError&&mode==='auto'&&<p className="ai-analysis-error" role="status">{analysisError}. Используется представление по данным трассы.</p>}
     <div className="visualization-grid">
       {chosen==='flowchart'&&<FlowchartVisualization flow={flowchart} onLine={onLine}/>}
@@ -878,7 +890,17 @@ function App() {
         state.verifyBreakpoints(state.language, snapshot.breakpoints);
         state.setResult(snapshot);
       }
-      if (aiMode === 'local' && aiSelected) {
+      const history = useApp.getState().history;
+      const evidence = analyzeRuntimePatterns(history).find(p=>p.id.startsWith('sort:') || p.id.startsWith('binary-search:') || p.id==='graph-traversal');
+      const inferred = await invoke<AiRecognition|null>('classify_source',{source:state.source,language:state.language}).catch(()=>null);
+      if (evidence || inferred) {
+        const graph=evidence?.id==='graph-traversal';
+        const compatible=inferred && (!evidence || inferred.visualization===(graph?'graph':'array'));
+        setAiRecognition(compatible ? inferred : {
+          algorithm:evidence!.title,variant:'по трассе',data_structure:graph?'graph':'array',
+          visualization:graph?'graph':'array', alternatives:['flowchart']
+        });
+      } else if (aiMode === 'local' && aiSelected) {
         try { setAiRecognition(await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language })); }
         catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
       } else if (aiMode === 'api') {

@@ -249,7 +249,16 @@ pub struct Recognition {
     pub alternatives: Vec<String>,
 }
 
-static MODEL_CACHE: OnceLock<Mutex<Option<(PathBuf, LlamaBackend, LlamaModel)>>> = OnceLock::new();
+static MODEL_CACHE: OnceLock<
+    Mutex<
+        Option<(
+            PathBuf,
+            LlamaModel,
+            LlamaBackend,
+            Option<(String, Recognition)>,
+        )>,
+    >,
+> = OnceLock::new();
 
 pub fn unload_model() {
     if let Some(cache) = MODEL_CACHE.get() {
@@ -266,19 +275,28 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
         .map_err(|_| "Блокировка локальной модели повреждена")?;
     if loaded
         .as_ref()
-        .is_none_or(|(loaded_path, _, _)| loaded_path != path)
+        .is_none_or(|(loaded_path, ..)| loaded_path != path)
     {
         *loaded = None;
         let mut backend = LlamaBackend::init().map_err(|e| e.to_string())?;
         backend.void_logs();
         let model = LlamaModel::load_from_file(&backend, path, &LlamaModelParams::default())
             .map_err(|e| e.to_string())?;
-        *loaded = Some((path.to_path_buf(), backend, model));
+        *loaded = Some((path.to_path_buf(), model, backend, None));
     }
-    let (_, backend, model) = loaded.as_ref().expect("model initialized above");
-    let mut code = source.chars().take(1600).collect::<String>();
+    let (_, model, backend, last) = loaded.as_mut().expect("model initialized above");
+    let mut code = format!(
+        "{language}\n{}",
+        source.chars().take(1600).collect::<String>()
+    );
+    let cache_key = code.clone();
+    if let Some((key, result)) = last.as_ref() {
+        if key == &code {
+            return Ok(result.clone());
+        }
+    }
     let tokens = loop {
-        let prompt=format!("<|im_start|>system\nIdentify the algorithm and data structures implemented by the code. Return compact JSON only. Keys: algorithm, variant, data_structure, visualization, alternatives. visualization enum: graph, tree, list, array, table, flowchart, call_stack. Keep every string short. Rules: FIFO queue processing graph neighbors is BFS; LIFO stack or recursive neighbor visits is DFS. Fields left/right on recursive nodes indicate a tree. A next pointer linking nodes indicates a linked list. Do not call a traversal sorting. variant is the implementation approach, never a different algorithm. Use unknown rather than guess. Never invent runtime values.<|im_end|>\n<|im_start|>user\nLanguage: {language}\nSource code:\n{code}\nReturn JSON now.<|im_end|>\n<|im_start|>assistant\n");
+        let prompt=format!("<|im_start|>system\nClassify code. Return JSON [algorithm name,variant,structure,view,alternative], e.g. [\"Quick Sort\",\"recursive\",\"array\",\"array\",\"call_stack\"]. FIFO=BFS, LIFO=DFS. View: graph/tree/list/array/table/flowchart/call_stack. Unknown if unsure.<|im_end|>\n<|im_start|>user\n{code}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
         let tokens = model.vocab().tokenize(prompt.as_bytes(), true, true);
         if tokens.len() <= 896 {
             break tokens;
@@ -289,6 +307,8 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
         let keep = code.chars().count().saturating_sub(256);
         code = code.chars().take(keep).collect();
     };
+    #[cfg(test)]
+    INPUT.fetch_add(tokens.len() as u64, Ordering::Relaxed);
     let ctx = model
         .new_context(
             backend,
@@ -309,10 +329,12 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
         }
         ctx.decode(&mut batch).map_err(|e| format!("{e:?}"))?;
     }
-    let schema = r#"{"type":"object","properties":{"algorithm":{"type":"string"},"variant":{"type":"string"},"data_structure":{"type":"string"},"visualization":{"enum":["graph","tree","list","array","table","flowchart","call_stack"]},"alternatives":{"type":"array","items":{"enum":["graph","tree","list","array","table","flowchart","call_stack"]},"maxItems":3}},"required":["algorithm","variant","data_structure","visualization","alternatives"],"additionalProperties":false}"#;
-    let grammar = llama_cpp_2::json_schema_to_grammar(schema).map_err(|e| e.to_string())?;
+    let grammar = r#"root ::= "[" str "," " "? str "," " "? str "," " "? view "," " "? view "]"
+str ::= ["] [^"\\\n]{1,64} ["]
+view ::= ["] ("graph" | "tree" | "list" | "array" | "table" | "flowchart" | "call_stack") ["]
+"#;
     let mut sampler = LlamaSampler::chain_simple([
-        LlamaSampler::grammar(&model, &grammar, "root").map_err(|e| e.to_string())?,
+        LlamaSampler::grammar(model, grammar, "root").map_err(|e| e.to_string())?,
         LlamaSampler::greedy(),
     ]);
     let mut output = String::new();
@@ -325,6 +347,8 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
             break;
         }
         sampler.accept(token);
+        #[cfg(test)]
+        GENERATED.fetch_add(1, Ordering::Relaxed);
         output.push_str(&String::from_utf8_lossy(
             &vocab.token_to_piece(token, true, None),
         ));
@@ -333,18 +357,33 @@ pub fn analyze(path: &Path, language: &str, source: &str) -> Result<Recognition,
             .add(token, pos as i32, &[0], true)
             .map_err(|e| format!("{e:?}"))?;
         ctx.decode(&mut batch).map_err(|e| format!("{e:?}"))?;
-        if output.contains('}') {
-            break;
+        if output.ends_with(']') {
+            if let Ok([algorithm, variant, data_structure, visualization, alt]) =
+                serde_json::from_str::<[String; 5]>(&output)
+            {
+                let result = Recognition {
+                    algorithm,
+                    variant,
+                    data_structure,
+                    visualization: visualization.clone(),
+                    alternatives: if alt == visualization {
+                        vec![]
+                    } else {
+                        vec![alt]
+                    },
+                };
+                *last = Some((cache_key, result.clone()));
+                return Ok(result);
+            }
         }
     }
-    let start = output.find('{').ok_or("Модель не вернула JSON")?;
-    let end = output
-        .rfind('}')
-        .ok_or_else(|| format!("JSON модели неполный: {}", output))?
-        + 1;
-    serde_json::from_str(&output[start..end]).map_err(|e| format!("Некорректный JSON модели: {e}"))
+    Err("Модель не завершила классификацию".into())
 }
 
+#[cfg(test)]
+static INPUT: AtomicU64 = AtomicU64::new(0);
+#[cfg(test)]
+static GENERATED: AtomicU64 = AtomicU64::new(0);
 #[cfg(test)]
 mod evaluation {
     use super::*;
@@ -370,15 +409,20 @@ mod evaluation {
         let start = std::time::Instant::now();
         let mut correct = 0;
         for (expected, language, source) in cases {
-            let result = analyze(&path, language, source).unwrap();
+            let result = if std::env::var_os("AV_RAW").is_none() {
+                crate::syntax::classify(source, language)
+            } else {
+                None
+            }
+            .unwrap_or_else(|| analyze(&path, language, source).unwrap());
             let algorithm = result.algorithm.to_lowercase();
             let structure = result.data_structure.to_lowercase();
             let ok = match expected {
-                "dfs" => {
+                "DFS" => {
                     algorithm.contains("dfs")
                         || (algorithm.contains("depth") && algorithm.contains("first"))
                 }
-                "bfs" => algorithm.contains("bfs") || algorithm.contains("breadth"),
+                "BFS" => algorithm.contains("bfs") || algorithm.contains("breadth"),
                 "sort" => algorithm.contains("sort"),
                 "recursion" => algorithm.contains("factorial") || algorithm.contains("recurs"),
                 "tree" => structure.contains("tree") || structure.contains("дерев"),
@@ -394,6 +438,11 @@ mod evaluation {
             "recognition accuracy: {correct}/{} in {:?}",
             cases.len(),
             start.elapsed()
+        );
+        println!(
+            "tokens {} {}",
+            INPUT.load(Ordering::Relaxed),
+            GENERATED.load(Ordering::Relaxed)
         );
         assert!(correct > 0);
     }
