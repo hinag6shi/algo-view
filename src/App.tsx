@@ -34,6 +34,12 @@ type DockTab = 'output' | 'terminal';
 type AiModel = { id: string; name: string; size: string; license: string; source: string; installed: boolean };
 type AiRecognition = { algorithm: string; variant: string; data_structure: string; visualization: string; alternatives: string[] };
 type Flowchart = { nodes:Array<{id:number;line:number;label:string;kind:string}>; edges:Array<{from:number;to:number;label?:string|null}> };
+type ApiProvider = 'openai' | 'anthropic' | 'deepseek' | 'qwen';
+const API_DEFAULTS: Record<ApiProvider,{label:string;model:string}> = {
+  openai:{label:'OpenAI',model:'gpt-6-luna'}, anthropic:{label:'Anthropic · Claude',model:'claude-haiku-5-5'},
+  deepseek:{label:'DeepSeek',model:'deepseek-flash'}, qwen:{label:'Qwen · Alibaba Cloud',model:'qwen-plus-latest'},
+};
+const QWEN_ENDPOINT_DEFAULT = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 const PLAYBACK_SPEEDS = [
   { label: '×1', milliseconds: 1000, detail: '1 шаг в секунду' },
   { label: '×2', milliseconds: 500, detail: '2 шага в секунду' },
@@ -427,6 +433,16 @@ function App() {
   const [themeDialogOpen, setThemeDialogOpen] = useState(false);
   const [aiModels, setAiModels] = useState<AiModel[]>([]);
   const [aiSelected, setAiSelected] = useState<string>(() => localStorage.getItem('algo-view.ai-model') ?? '');
+  const [aiMode, setAiMode] = useState<'off'|'local'|'api'>(() => {
+    const saved=localStorage.getItem('algo-view.ai-mode');
+    return saved==='off'||saved==='local'||saved==='api'?saved:(localStorage.getItem('algo-view.ai-model')?'local':'off');
+  });
+  const [apiProvider, setApiProvider] = useState<ApiProvider>(() => (localStorage.getItem('algo-view.ai-api-provider') as ApiProvider) || 'openai');
+  const [apiModel, setApiModel] = useState(() => localStorage.getItem(`algo-view.ai-api-model.${apiProvider}`) ?? API_DEFAULTS[apiProvider].model);
+  const [apiEndpoint, setApiEndpoint] = useState(() => localStorage.getItem('algo-view.ai-api-endpoint') ?? QWEN_ENDPOINT_DEFAULT);
+  const [apiKeyDraft, setApiKeyDraft] = useState('');
+  const [apiHasKey, setApiHasKey] = useState(false);
+  const [apiConsent, setApiConsent] = useState(() => localStorage.getItem('algo-view.ai-api-consent') === 'true');
   const [aiDownload, setAiDownload] = useState<{ id:string; done:number; total:number; cancelled:boolean; finished:boolean; error?:string } | null>(null);
   const [aiRecognition, setAiRecognition] = useState<AiRecognition | null>(null);
   const [flowchart, setFlowchart] = useState<Flowchart>({nodes:[],edges:[]});
@@ -777,6 +793,15 @@ function App() {
   useEffect(() => { invoke<string>('adapter_status', { language: state.language }).then(state.setAdapter).catch((error: unknown) => state.setAdapter(String(error))); }, [state.setAdapter, state.language]);
   useEffect(() => { saveAppearance(appearance.themeId, appearance.customColors); }, [appearance]);
   useEffect(() => { invoke<AiModel[]>('ai_models').then(setAiModels).catch(() => undefined); }, []);
+  useEffect(() => { localStorage.setItem('algo-view.ai-mode',aiMode); }, [aiMode]);
+  useEffect(() => {
+    localStorage.setItem('algo-view.ai-api-provider', apiProvider);
+    if (!themeDialogOpen && aiMode !== 'api') return;
+    void invoke<boolean>('ai_api_key_status',{provider:apiProvider}).then(setApiHasKey).catch((error:unknown)=>{setApiHasKey(false);setAiError(`Хранилище API-ключей недоступно: ${String(error)}`);});
+  }, [apiProvider,aiMode,themeDialogOpen]);
+  useEffect(() => { localStorage.setItem(`algo-view.ai-api-model.${apiProvider}`,apiModel); }, [apiProvider,apiModel]);
+  useEffect(() => { localStorage.setItem('algo-view.ai-api-endpoint',apiEndpoint); }, [apiEndpoint]);
+  useEffect(() => { localStorage.setItem('algo-view.ai-api-consent',String(apiConsent)); }, [apiConsent]);
   useEffect(() => { let current=true;const timer=window.setTimeout(()=>void invoke<Flowchart>('build_flowchart',{source:state.source,language:state.language}).then((flow)=>{if(current)setFlowchart(flow)}).catch(()=>setFlowchart({nodes:[],edges:[]})),120);return()=>{current=false;window.clearTimeout(timer)}; }, [state.source,state.language]);
   useEffect(() => { void invoke('ai_select_model', { id: aiSelected || null }).catch(() => undefined); localStorage.setItem('algo-view.ai-model', aiSelected); }, [aiSelected]);
   useEffect(() => {
@@ -853,9 +878,16 @@ function App() {
         state.verifyBreakpoints(state.language, snapshot.breakpoints);
         state.setResult(snapshot);
       }
-      if (aiSelected) {
+      if (aiMode === 'local' && aiSelected) {
         try { setAiRecognition(await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language })); }
         catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
+      } else if (aiMode === 'api') {
+        if (!apiConsent) setAiError('Разрешите отправку исходного кода выбранному API в настройках.');
+        else if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
+        else {
+          try { setAiRecognition(await invoke<AiRecognition>('ai_analyze_api', { provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language })); }
+          catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
+        }
       }
     }
     catch (error) { state.setError(String(error)); }
@@ -998,11 +1030,23 @@ function App() {
         ] as [keyof ThemeBase, string][]).map(([key, label]) => <label key={key}>{label}<input type="color" value={appearance.customColors[key]} aria-label={label} onChange={(event) => setAppearance((current) => ({ themeId: 'custom', customColors: { ...current.customColors, [key]: event.target.value } }))}/></label>)}</div>
         <div className="theme-dialog-note">Выбор сохраняется на этом компьютере. Изменения цветов кода применяются и в редакторе.</div>
         <section className="ai-settings" aria-labelledby="ai-settings-title">
-          <p className="theme-custom-title" id="ai-settings-title">Локальный анализ алгоритмов</p>
-          <label className="ai-model-select">Модель<select value={aiSelected} onChange={(event) => setAiSelected(event.target.value)}><option value="">Отключён · приложение работает без модели</option>{aiModels.filter((model) => model.installed).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>
-          <p className="ai-settings-help">Модель анализирует только тип алгоритма и рекомендует представление. Значения и состояния берутся из отладочной трассировки.</p>
+          <p className="theme-custom-title" id="ai-settings-title">Распознавание алгоритмов</p>
+          <label className="ai-model-select">Источник анализа<select value={aiMode} onChange={(event) => setAiMode(event.target.value as 'off'|'local'|'api')}><option value="off">Выключено</option><option value="local">Локальная GGUF-модель</option><option value="api">API-провайдер</option></select></label>
+          <p className="ai-settings-help">Распознавание возвращает только тип алгоритма и рекомендацию представления. Фактические значения и состояния всегда берутся из трассировки.</p>
+          {aiMode==='local'&&<label className="ai-model-select">Локальная модель<select value={aiSelected} onChange={(event) => setAiSelected(event.target.value)}><option value="">Не выбрана</option>{aiModels.filter((model) => model.installed).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>}
           <div className="ai-model-list">{aiModels.map((model) => <article key={model.id}><div><strong>{model.name}</strong><span>{model.size} · {model.license} · {model.source}</span></div>{model.installed ? <button disabled={!!aiDownload} onClick={() => void invoke('ai_remove_model',{id:model.id}).then(() => {if(aiSelected===model.id)setAiSelected('');return invoke<AiModel[]>('ai_models').then(setAiModels);})}>Удалить</button> : <button disabled={!!aiDownload} onClick={() => { void invoke('ai_start_download',{id:model.id}).then(() => setAiDownload({id:model.id,done:0,total:0,cancelled:false,finished:false})).catch((e:unknown)=>setAiError(String(e))); }}>Скачать</button>}</article>)}</div>
           <button className="ai-import" disabled={!!aiDownload} onClick={async () => {const file=await open({multiple:false,filters:[{name:'GGUF',extensions:['gguf']}],title:'Импортировать GGUF-модель'});if(typeof file==='string'){try{await invoke('ai_import_model',{path:file});await invoke<AiModel[]>('ai_models').then(setAiModels);}catch(e){setAiError(String(e));}}}}>Импортировать файл GGUF…</button>
+          <div className="ai-api-settings">
+            <p className="theme-custom-title">Подключение API</p>
+            <label className="ai-model-select">Провайдер<select value={apiProvider} onChange={(event)=>{const next=event.target.value as ApiProvider;setApiProvider(next);setApiModel(localStorage.getItem(`algo-view.ai-api-model.${next}`)??API_DEFAULTS[next].model);setApiKeyDraft('');setApiConsent(false);}}>{Object.entries(API_DEFAULTS).map(([id,info])=><option key={id} value={id}>{info.label}</option>)}</select></label>
+            <label className="ai-model-select">Имя модели<input value={apiModel} onChange={(event)=>setApiModel(event.target.value)} placeholder={API_DEFAULTS[apiProvider].model} autoComplete="off"/></label>
+            {apiProvider==='qwen'&&<label className="ai-model-select">HTTPS endpoint<input value={apiEndpoint} onChange={(event)=>{setApiEndpoint(event.target.value);setApiConsent(false);}} placeholder={QWEN_ENDPOINT_DEFAULT} spellCheck={false}/></label>}
+            <p className="ai-settings-help">Ключ хранится в системном хранилище секретов ОС. {apiProvider==='qwen'?'Ключ Qwen и endpoint должны относиться к одному региону Alibaba Cloud. ':''}Поддерживается только HTTPS.</p>
+            <label className="ai-model-select">API-ключ<input type="password" value={apiKeyDraft} onChange={(event)=>setApiKeyDraft(event.target.value)} placeholder={apiHasKey?'Ключ сохранён · введите новый для замены':'Вставьте API-ключ'} autoComplete="new-password"/></label>
+            <div className="ai-api-actions"><button disabled={!apiKeyDraft.trim()} onClick={()=>void invoke('ai_save_api_key',{provider:apiProvider,key:apiKeyDraft}).then(()=>{setApiKeyDraft('');setApiHasKey(true);setAiError('');}).catch((error:unknown)=>setAiError(String(error)))}>Сохранить ключ</button>{apiHasKey&&<button onClick={()=>void invoke('ai_delete_api_key',{provider:apiProvider}).then(()=>{setApiHasKey(false);setApiKeyDraft('');}).catch((error:unknown)=>setAiError(String(error)))}>Удалить ключ</button>}<span>{apiHasKey?'Ключ сохранён в хранилище ОС':'Ключ не сохранён'}</span></div>
+            <label className="ai-api-consent"><input type="checkbox" checked={apiConsent} onChange={(event)=>setApiConsent(event.target.checked)}/><span>Разрешить отправку исходного кода выбранному API при нажатии «Запустить»</span></label>
+            <p className="ai-api-disclosure">При API-анализе исходный код уйдёт выбранному провайдеру. Условия обработки и возможная тарификация зависят от него. Без этого разрешения код не отправляется.</p>
+          </div>
           {aiDownload && <div className="ai-download" role="status"><span>{aiDownload.cancelled?'Отмена загрузки…':`Загрузка модели · ${aiDownload.total ? `${Math.floor(aiDownload.done/aiDownload.total*100)}%` : `${Math.floor(aiDownload.done/1024/1024)} MiB`}`}</span><progress max={aiDownload.total || 1} value={aiDownload.total ? aiDownload.done : 0}/><button disabled={aiDownload.cancelled} onClick={() => { void invoke('ai_cancel_download'); }}>Отменить</button></div>}
           {aiError && <p className="ai-settings-error" role="alert">{aiError}</p>}
         </section>

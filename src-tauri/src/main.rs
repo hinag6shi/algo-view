@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod ai;
+mod ai_api;
 mod debug;
 mod python_trace;
 mod syntax;
@@ -54,6 +55,36 @@ async fn ai_analyze(
     tauri::async_runtime::spawn_blocking(move || ai::analyze(&path, &language, &source))
         .await
         .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ai_api_key_status(provider: String) -> Result<bool, String> {
+    ai_api::has_key(&provider)
+}
+
+#[tauri::command]
+fn ai_save_api_key(provider: String, key: String) -> Result<(), String> {
+    ai_api::save_key(&provider, key)
+}
+
+#[tauri::command]
+fn ai_delete_api_key(provider: String) -> Result<(), String> {
+    ai_api::delete_key(&provider)
+}
+
+#[tauri::command]
+async fn ai_analyze_api(
+    provider: String,
+    model: String,
+    endpoint: String,
+    source: String,
+    language: String,
+) -> Result<ai::Recognition, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        ai_api::analyze(&provider, &model, &endpoint, &language, &source)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -308,6 +339,10 @@ fn main() {
             ai_remove_model,
             ai_select_model,
             ai_analyze,
+            ai_api_key_status,
+            ai_save_api_key,
+            ai_delete_api_key,
+            ai_analyze_api,
             build_flowchart
         ])
         .run(tauri::generate_context!())
