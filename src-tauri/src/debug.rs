@@ -197,11 +197,11 @@ impl SessionManager {
 
     pub fn control(&self, command: &str) -> Result<Value, String> {
         let mut current = self.0.lock().map_err(|e| e.to_string())?;
-        let session = current.as_mut().ok_or("No active debug session")?;
         if command == "disconnect" {
             *current = None;
             return Ok(json!({"status":"disconnected"}));
         }
+        let session = current.as_mut().ok_or("No active debug session")?;
         if !matches!(command, "continue" | "next" | "stepIn" | "stepOut") {
             return Err("Unsupported debug command".into());
         }
