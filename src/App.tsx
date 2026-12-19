@@ -32,6 +32,7 @@ type Breakpoint = { line: number; condition: string; enabled: boolean; verified?
 type WorkspaceTab = 'overview' | 'structures' | 'variables' | 'calls';
 type DockTab = 'output' | 'terminal';
 type AiModel = { id: string; name: string; size: string; license: string; source: string; installed: boolean; resumable_bytes: number };
+type AiDownloadState = { id:string; done:number; total:number; cancelled:boolean; finished:boolean; error?:string };
 type AiRecognition = { origin?: string; algorithm: string; variant: string; data_structure: string; visualization: string; alternatives: string[] };
 type Flowchart = { nodes:Array<{id:number;line:number;label:string;kind:string}>; edges:Array<{from:number;to:number;label?:string|null}> };
 type ApiProvider = 'openai' | 'anthropic' | 'deepseek' | 'qwen';
@@ -40,6 +41,15 @@ const API_DEFAULTS: Record<ApiProvider,{label:string;model:string}> = {
   deepseek:{label:'DeepSeek',model:'deepseek-flash'}, qwen:{label:'Qwen · Alibaba Cloud',model:'qwen-plus-latest'},
 };
 const QWEN_ENDPOINT_DEFAULT = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+function DownloadProgressBar({ done, total, label }: { done:number; total:number; label:string }) {
+  const percent=total?Math.min(100,Math.floor(done/total*100)):undefined;
+  return <div className="ai-progress-track" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}><span className={total?'':'indeterminate'} style={total?{width:`${Math.min(100,done/total*100)}%`}:undefined}/></div>;
+}
+function DownloadStatus({ download, name, onPause }: { download:AiDownloadState; name:string; onPause:()=>void }) {
+  const loaded=(download.done/1024/1024).toFixed(1);
+  const total=(download.total/1024/1024).toFixed(1);
+  return <div className="ai-download" role="status"><span>{download.cancelled?'Приостановка…':`Загрузка ${name} · ${download.total?`${Math.floor(download.done/download.total*100)}% · ${loaded} / ${total} MiB`:`${loaded} MiB`}`}</span><DownloadProgressBar done={download.done} total={download.total} label={`Загрузка ${name}`}/><button disabled={download.cancelled} onClick={onPause}>Пауза</button></div>;
+}
 const PLAYBACK_SPEEDS = [
   { label: '×1', milliseconds: 1000, detail: '1 шаг в секунду' },
   { label: '×2', milliseconds: 500, detail: '2 шага в секунду' },
@@ -475,7 +485,7 @@ function App() {
   const [apiEndpoint, setApiEndpoint] = useState(() => localStorage.getItem('algo-view.ai-api-endpoint') ?? QWEN_ENDPOINT_DEFAULT);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [apiHasKey, setApiHasKey] = useState(false);
-  const [aiDownload, setAiDownload] = useState<{ id:string; done:number; total:number; cancelled:boolean; finished:boolean; error?:string } | null>(null);
+  const [aiDownload, setAiDownload] = useState<AiDownloadState | null>(null);
   const [aiRecognition, setAiRecognition] = useState<AiRecognition | null>(null);
   const [flowchart, setFlowchart] = useState<Flowchart>({nodes:[],edges:[]});
   const [aiError, setAiError] = useState('');
@@ -1082,7 +1092,7 @@ function App() {
           <p className="ai-settings-help">Распознавание возвращает только тип алгоритма и рекомендацию представления. Фактические значения и состояния всегда берутся из трассировки.</p>
           {aiMode==='local'&&<label className="ai-model-select">Локальная модель<select value={aiSelected} onChange={(event) => setAiSelected(event.target.value)}><option value="">Не выбрана</option>{aiModels.filter((model) => model.installed).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>}
           <div className="ai-model-directory"><div><strong>Папка моделей</strong><span title={aiModelDirectory}>{aiModelDirectory||'Загрузка пути…'}</span></div><button className="ai-import" disabled={!!aiDownload} onClick={async()=>{const selected=await open({directory:true,multiple:false,title:'Выберите папку для GGUF-моделей'});if(typeof selected==='string'){try{const path=await invoke<string>('ai_set_model_directory',{path:selected});localStorage.setItem('algo-view.model-directory',path);setAiModelDirectory(path);const models=await invoke<AiModel[]>('ai_models');setAiModels(models);if(aiSelected&&!models.some(model=>model.id===aiSelected&&model.installed))setAiSelected('');}catch(error){setAiError(String(error));}}}}>Выбрать папку…</button></div>
-          <div className="ai-model-list">{aiModels.map((model) => <article key={model.id}><div><strong>{model.name}</strong><span>{model.size} · {model.license} · {model.source}</span>{!model.installed&&model.resumable_bytes>0&&<span>Сохранено: {(model.resumable_bytes/1024/1024).toFixed(1)} MiB · загрузка продолжится с этого места</span>}</div>{model.installed ? <button disabled={!!aiDownload} onClick={() => void invoke('ai_remove_model',{id:model.id}).then(() => {if(aiSelected===model.id)setAiSelected('');return invoke<AiModel[]>('ai_models').then(setAiModels);})}>Удалить</button> : <button disabled={!!aiDownload} onClick={() => { void invoke('ai_start_download',{id:model.id}).then(() => setAiDownload({id:model.id,done:model.resumable_bytes,total:0,cancelled:false,finished:false})).catch((e:unknown)=>setAiError(String(e))); }}>{model.resumable_bytes>0?'Продолжить':'Скачать'}</button>}</article>)}</div>
+          <div className="ai-model-list">{aiModels.map((model) => <article key={model.id}><div><strong>{model.name}</strong><span>{model.size} · {model.license} · {model.source}</span>{!model.installed&&model.resumable_bytes>0&&<span>Сохранено: {(model.resumable_bytes/1024/1024).toFixed(1)} MiB · загрузка продолжится с этого места</span>}{aiDownload?.id===model.id&&<DownloadStatus download={aiDownload} name={model.name} onPause={()=>void invoke('ai_cancel_download')}/>}</div>{model.installed ? <button disabled={!!aiDownload} onClick={() => void invoke('ai_remove_model',{id:model.id}).then(() => {if(aiSelected===model.id)setAiSelected('');return invoke<AiModel[]>('ai_models').then(setAiModels);})}>Удалить</button> : <button disabled={!!aiDownload} onClick={() => { void invoke('ai_start_download',{id:model.id}).then(() => setAiDownload({id:model.id,done:model.resumable_bytes,total:0,cancelled:false,finished:false})).catch((e:unknown)=>setAiError(String(e))); }}>{aiDownload?.id===model.id?'Загружается…':model.resumable_bytes>0?'Продолжить':'Скачать'}</button>}</article>)}</div>
           <button className="ai-import" disabled={!!aiDownload} onClick={async () => {const file=await open({multiple:false,filters:[{name:'GGUF',extensions:['gguf']}],title:'Импортировать GGUF-модель'});if(typeof file==='string'){try{await invoke('ai_import_model',{path:file});await invoke<AiModel[]>('ai_models').then(setAiModels);}catch(e){setAiError(String(e));}}}}>Импортировать файл GGUF…</button>
           <div className="ai-api-settings">
             <p className="theme-custom-title">Подключение API</p>
@@ -1102,7 +1112,6 @@ function App() {
             <div className="ai-api-actions"><button disabled={!apiKeyDraft.trim()} onClick={()=>void invoke('ai_save_api_key',{provider:apiProvider,key:apiKeyDraft}).then(()=>{setApiKeyDraft('');setApiHasKey(true);setAiError('');}).catch((error:unknown)=>setAiError(String(error)))}>Сохранить ключ</button>{apiHasKey&&<button onClick={()=>void invoke('ai_delete_api_key',{provider:apiProvider}).then(()=>{setApiHasKey(false);setApiKeyDraft('');}).catch((error:unknown)=>setAiError(String(error)))}>Удалить ключ</button>}<span>{apiHasKey?'Ключ сохранён в хранилище ОС':'Ключ не сохранён'}</span></div>
             <p className="ai-api-disclosure">При API-анализе исходный код уйдёт выбранному провайдеру. Условия обработки и возможная тарификация зависят от него.</p>
           </div>
-          {aiDownload && <div className="ai-download" role="status"><span>{aiDownload.cancelled?'Приостановка…':`Загрузка ${aiModels.find(model=>model.id===aiDownload.id)?.name??'модели'} · ${aiDownload.total ? `${Math.floor(aiDownload.done/aiDownload.total*100)}% · ${(aiDownload.done/1024/1024).toFixed(1)} / ${(aiDownload.total/1024/1024).toFixed(1)} MiB` : `${(aiDownload.done/1024/1024).toFixed(1)} MiB`}`}</span><div className="ai-progress-track" role="progressbar" aria-label="Загрузка модели" aria-valuemin={0} aria-valuemax={100} aria-valuenow={aiDownload.total ? Math.floor(aiDownload.done/aiDownload.total*100) : undefined}><span className={aiDownload.total?'':'indeterminate'} style={aiDownload.total?{width:`${Math.min(100,aiDownload.done/aiDownload.total*100)}%`}:undefined}/></div><button disabled={aiDownload.cancelled} onClick={() => { void invoke('ai_cancel_download'); }}>Пауза</button></div>}
           {aiError && <p className="ai-settings-error" role="alert">{aiError}</p>}
         </section>
       </section>
