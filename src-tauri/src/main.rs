@@ -53,6 +53,10 @@ fn ai_remove_model(state: State<'_, ModelManager>, id: String) -> Result<(), Str
     state.remove(id)
 }
 #[tauri::command]
+fn ai_remove_partial(state: State<'_, ModelManager>, id: String) -> Result<(), String> {
+    state.remove_partial(id)
+}
+#[tauri::command]
 fn ai_select_model(state: State<'_, ModelManager>, id: Option<String>) -> Result<(), String> {
     ai::unload_model();
     state.set_selected(id)
@@ -359,6 +363,7 @@ fn main() {
             ai_cancel_download,
             ai_import_model,
             ai_remove_model,
+            ai_remove_partial,
             ai_select_model,
             ai_analyze,
             ai_api_key_status,

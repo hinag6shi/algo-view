@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Activity, Braces, Check, ChevronDown, ChevronUp, Gauge, GitBranch, Network, Settings, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
+import { Activity, Braces, Check, ChevronDown, ChevronUp, Gauge, GitBranch, Network, Settings, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, Trash2, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -1073,7 +1073,7 @@ function App() {
         </div>
       </section>
     {themeDialogOpen && <div className="theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setThemeDialogOpen(false); }}>
-      <section className={`theme-dialog${aiDownload?' has-download':''}`} role="dialog" aria-modal="true" aria-labelledby="theme-dialog-title">
+      <section className="theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-dialog-title">
         <div className="theme-dialog-head"><div><span className="dialog-eyebrow">НАСТРОЙКИ ИНТЕРФЕЙСА</span><h2 id="theme-dialog-title">Настройки</h2></div><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
         <p>Выберите готовую тему</p>
         <div className="theme-preset-grid">{THEME_PRESETS.map((preset) => <button key={preset.id} className="theme-preset" aria-pressed={appearance.themeId === preset.id} onClick={() => setAppearance((current) => ({ ...current, themeId: preset.id }))}>
@@ -1092,7 +1092,15 @@ function App() {
           <p className="ai-settings-help">Распознавание возвращает только тип алгоритма и рекомендацию представления. Фактические значения и состояния всегда берутся из трассировки.</p>
           {aiMode==='local'&&<label className="ai-model-select">Локальная модель<select value={aiSelected} onChange={(event) => setAiSelected(event.target.value)}><option value="">Не выбрана</option>{aiModels.filter((model) => model.installed).map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}</select></label>}
           <div className="ai-model-directory"><div><strong>Папка моделей</strong><span title={aiModelDirectory}>{aiModelDirectory||'Загрузка пути…'}</span></div><button className="ai-import" disabled={!!aiDownload} onClick={async()=>{const selected=await open({directory:true,multiple:false,title:'Выберите папку для GGUF-моделей'});if(typeof selected==='string'){try{const path=await invoke<string>('ai_set_model_directory',{path:selected});localStorage.setItem('algo-view.model-directory',path);setAiModelDirectory(path);const models=await invoke<AiModel[]>('ai_models');setAiModels(models);if(aiSelected&&!models.some(model=>model.id===aiSelected&&model.installed))setAiSelected('');}catch(error){setAiError(String(error));}}}}>Выбрать папку…</button></div>
-          <div className="ai-model-list">{aiModels.map((model) => <article key={model.id}><div><strong>{model.name}</strong><span>{model.size} · {model.license} · {model.source}</span>{!model.installed&&model.resumable_bytes>0&&<span>Сохранено: {(model.resumable_bytes/1024/1024).toFixed(1)} MiB · загрузка продолжится с этого места</span>}</div>{model.installed ? <button disabled={!!aiDownload} onClick={() => void invoke('ai_remove_model',{id:model.id}).then(() => {if(aiSelected===model.id)setAiSelected('');return invoke<AiModel[]>('ai_models').then(setAiModels);})}>Удалить</button> : aiDownload?.id===model.id ? <button disabled={aiDownload.cancelled} onClick={()=>void invoke('ai_cancel_download')}>Пауза</button> : <button disabled={!!aiDownload} onClick={() => { void invoke('ai_start_download',{id:model.id}).then(() => setAiDownload({id:model.id,done:model.resumable_bytes,total:0,cancelled:false,finished:false})).catch((e:unknown)=>setAiError(String(e))); }}>{model.resumable_bytes>0?'Продолжить':'Скачать'}</button>}</article>)}</div>
+          <div className="ai-model-list">{aiModels.map((model) => <article key={model.id}>
+            <div className="ai-model-row"><div className="ai-model-description"><strong>{model.name}</strong><span>{model.size} · {model.license} · {model.source}</span></div><div className="ai-model-actions">
+              {model.installed ? <button title="Удалить модель" aria-label={`Удалить ${model.name}`} disabled={!!aiDownload} onClick={() => void invoke('ai_remove_model',{id:model.id}).then(() => {if(aiSelected===model.id)setAiSelected('');return invoke<AiModel[]>('ai_models').then(setAiModels);}).catch((error:unknown)=>setAiError(String(error)))}><Trash2 size={15}/></button> : <>
+                {aiDownload?.id===model.id ? <button disabled={aiDownload.cancelled} onClick={()=>void invoke('ai_cancel_download')}>Пауза</button> : <button disabled={!!aiDownload} onClick={() => { void invoke('ai_start_download',{id:model.id}).then(() => setAiDownload({id:model.id,done:model.resumable_bytes,total:0,cancelled:false,finished:false})).catch((e:unknown)=>setAiError(String(e))); }}>{model.resumable_bytes>0?'Продолжить':'Скачать'}</button>}
+                {model.resumable_bytes>0&&<button title="Удалить сохранённую часть" aria-label={`Удалить сохранённую часть ${model.name}`} disabled={!!aiDownload} onClick={()=>void invoke('ai_remove_partial',{id:model.id}).then(()=>invoke<AiModel[]>('ai_models').then(setAiModels)).catch((error:unknown)=>setAiError(String(error)))}><Trash2 size={15}/></button>}
+              </>}
+            </div></div>
+            {aiDownload?.id===model.id ? <DownloadStatus download={aiDownload} name={model.name}/> : !model.installed&&model.resumable_bytes>0&&<span>Сохранено: {(model.resumable_bytes/1024/1024).toFixed(1)} MiB</span>}
+          </article>)}</div>
           <button className="ai-import" disabled={!!aiDownload} onClick={async () => {const file=await open({multiple:false,filters:[{name:'GGUF',extensions:['gguf']}],title:'Импортировать GGUF-модель'});if(typeof file==='string'){try{await invoke('ai_import_model',{path:file});await invoke<AiModel[]>('ai_models').then(setAiModels);}catch(e){setAiError(String(e));}}}}>Импортировать файл GGUF…</button>
           <div className="ai-api-settings">
             <p className="theme-custom-title">Подключение API</p>
@@ -1114,7 +1122,6 @@ function App() {
           </div>
           {aiError && <p className="ai-settings-error" role="alert">{aiError}</p>}
         </section>
-        {aiDownload&&<div className="ai-download-dock"><DownloadStatus download={aiDownload} name={aiModels.find(model=>model.id===aiDownload.id)?.name??'модели'}/></div>}
       </section>
     </div>}
   </main>;
