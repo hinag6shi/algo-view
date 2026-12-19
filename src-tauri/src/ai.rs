@@ -25,6 +25,7 @@ pub struct ModelInfo {
     pub license: String,
     pub source: String,
     pub installed: bool,
+    pub resumable_bytes: u64,
 }
 
 struct Download {
@@ -65,7 +66,7 @@ impl ModelManager {
         [
       ("qwen35-08-q4", "Qwen3.5 0.8B · Q4_0", "≈563 MiB", "Apache-2.0", "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf"),
       ("qwen38-distill-2b-q4", "Qwen3.8 Distill 2B · Q4_K_M", "≈1.31 GiB", "Apache-2.0 · community distill", "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/resolve/main/Qwen3.8-2B-Q4_K_M.gguf")
-    ].into_iter().map(|(id,name,size,license,_)| ModelInfo { id:id.into(), name:name.into(), size:size.into(), license:license.into(), source: if id.starts_with("qwen35") {"ggml-org/Qwen3.5-0.8B-GGUF"} else {"empero-ai/Qwen3.8-2B-Distill-GGUF"}.into(), installed:self.destination(id).map(|p|p.is_file()).unwrap_or(false) }).chain(fs::read_dir(&self.root).into_iter().flatten().flatten().filter_map(|entry|{let path=entry.path();if path.extension()?.to_str()?!="gguf"{return None}let id=path.file_stem()?.to_string_lossy().into_owned();if ["qwen35-08-q4","qwen38-distill-2b-q4","Qwen3.5-0.8B-Q4_0","Qwen3.8-2B-Q4_K_M"].contains(&id.as_str()){return None}let size=entry.metadata().ok()?.len()/1024/1024;Some(ModelInfo{id:id.clone(),name:id,size:format!("{size} MiB"),license:"По лицензии исходной модели".into(),source:"Импортированная модель".into(),installed:true})})).collect()
+        ].into_iter().map(|(id,name,size,license,_)| { let dest=self.destination(id).ok(); let installed=dest.as_ref().is_some_and(|p|p.is_file()); let resumable_bytes=dest.as_ref().and_then(|p|fs::metadata(p.with_extension("gguf.part")).ok()).map_or(0,|m|m.len()); ModelInfo { id:id.into(), name:name.into(), size:size.into(), license:license.into(), source: if id.starts_with("qwen35") {"ggml-org/Qwen3.5-0.8B-GGUF"} else {"empero-ai/Qwen3.8-2B-Distill-GGUF"}.into(), installed, resumable_bytes } }).chain(fs::read_dir(&self.root).into_iter().flatten().flatten().filter_map(|entry|{let path=entry.path();if path.extension()?.to_str()?!="gguf"{return None}let id=path.file_stem()?.to_string_lossy().into_owned();if ["qwen35-08-q4","qwen38-distill-2b-q4","Qwen3.5-0.8B-Q4_0","Qwen3.8-2B-Q4_K_M"].contains(&id.as_str()){return None}let size=entry.metadata().ok()?.len()/1024/1024;Some(ModelInfo{id:id.clone(),name:id,size:format!("{size} MiB"),license:"По лицензии исходной модели".into(),source:"Импортированная модель".into(),installed:true,resumable_bytes:0})})).collect()
     }
     fn destination(&self, id: &str) -> Result<PathBuf, String> {
         let name = match id {
@@ -94,7 +95,9 @@ impl ModelManager {
         *active = None;
         let state = Arc::new(Download {
             id,
-            done: AtomicU64::new(0),
+            done: AtomicU64::new(
+                fs::metadata(dest.with_extension("gguf.part")).map_or(0, |m| m.len()),
+            ),
             total: AtomicU64::new(0),
             cancel: AtomicBool::new(false),
             finished: AtomicBool::new(false),
@@ -105,25 +108,44 @@ impl ModelManager {
         thread::spawn(move || {
             let tmp = dest.with_extension("gguf.part");
             let result = (|| -> Result<(), String> {
-                let response = reqwest::blocking::get(url)
+                let offset = state.done.load(Ordering::Relaxed);
+                let client = reqwest::blocking::Client::new();
+                let mut request = client.get(url);
+                if offset > 0 {
+                    request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+                }
+                let response = request
+                    .send()
                     .map_err(|e| e.to_string())?
                     .error_for_status()
                     .map_err(|e| e.to_string())?;
-                state
-                    .total
-                    .store(response.content_length().unwrap_or(0), Ordering::Relaxed);
+                let resumed =
+                    offset > 0 && response.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+                let total = response
+                    .headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.rsplit('/').next())
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or_else(|| {
+                        response.content_length().unwrap_or(0) + if resumed { offset } else { 0 }
+                    });
+                state.total.store(total, Ordering::Relaxed);
                 let mut reader = response;
                 let mut file = fs::OpenOptions::new()
                     .read(true)
                     .write(true)
                     .create(true)
-                    .truncate(true)
+                    .append(resumed)
+                    .truncate(!resumed)
                     .open(&tmp)
                     .map_err(|e| e.to_string())?;
+                if !resumed {
+                    state.done.store(0, Ordering::Relaxed);
+                }
                 let mut buf = [0u8; 128 * 1024];
                 loop {
                     if state.cancel.load(Ordering::Relaxed) {
-                        let _ = fs::remove_file(&tmp);
                         return Ok(());
                     }
                     let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
@@ -148,7 +170,6 @@ impl ModelManager {
                 fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
                 Ok(())
             })();
-            let _ = fs::remove_file(&tmp);
             if let Err(e) = result {
                 if let Ok(mut err) = state.error.lock() {
                     *err = Some(e);
@@ -221,6 +242,7 @@ impl ModelManager {
             license: "По лицензии исходной модели".into(),
             source: "Импортированная модель".into(),
             installed: true,
+            resumable_bytes: 0,
         })
     }
     pub fn remove(&self, id: String) -> Result<(), String> {
