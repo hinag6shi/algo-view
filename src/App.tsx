@@ -450,6 +450,7 @@ function App() {
     return saved==='off'||saved==='local'||saved==='api'?saved:(localStorage.getItem('algo-view.ai-model')?'local':'off');
   });
   const [apiProvider, setApiProvider] = useState<ApiProvider>(() => (localStorage.getItem('algo-view.ai-api-provider') as ApiProvider) || 'openai');
+  const [apiMode,setApiMode]=useState(()=>localStorage.getItem("algo-view.api-mode")??"balanced");
   const [apiModel, setApiModel] = useState(() => localStorage.getItem(`algo-view.ai-api-model.${apiProvider}`) ?? API_DEFAULTS[apiProvider].model);
   const [apiEndpoint, setApiEndpoint] = useState(() => localStorage.getItem('algo-view.ai-api-endpoint') ?? QWEN_ENDPOINT_DEFAULT);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
@@ -907,7 +908,7 @@ function App() {
         if (!apiConsent) setAiError('Разрешите отправку исходного кода выбранному API в настройках.');
         else if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
         else {
-          try { setAiRecognition(await invoke<AiRecognition>('ai_analyze_api', { provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language })); }
+          try { setAiRecognition(await invoke<AiRecognition>('ai_analyze_api', { mode:apiMode,provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language })); }
           catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
         }
       }
@@ -1061,6 +1062,14 @@ function App() {
           <div className="ai-api-settings">
             <p className="theme-custom-title">Подключение API</p>
             <label className="ai-model-select">Провайдер<select value={apiProvider} onChange={(event)=>{const next=event.target.value as ApiProvider;setApiProvider(next);setApiModel(localStorage.getItem(`algo-view.ai-api-model.${next}`)??API_DEFAULTS[next].model);setApiKeyDraft('');setApiConsent(false);}}>{Object.entries(API_DEFAULTS).map(([id,info])=><option key={id} value={id}>{info.label}</option>)}</select></label>
+            <label className="ai-model-select">Режим анализа<select value={apiMode} onChange={event=>{
+              setApiMode(event.target.value);
+              localStorage.setItem("algo-view.api-mode",event.target.value);
+            }}>
+              <option value="economy">Экономичный · первые 480 символов</option>
+              <option value="balanced">Сбалансированный · первые 960 символов</option>
+              <option value="accurate">Точный · первые 1600 символов</option>
+            </select></label>
             <label className="ai-model-select">Имя модели<input value={apiModel} onChange={(event)=>setApiModel(event.target.value)} placeholder={API_DEFAULTS[apiProvider].model} autoComplete="off"/></label>
             {apiProvider==='qwen'&&<label className="ai-model-select">HTTPS endpoint<input value={apiEndpoint} onChange={(event)=>{setApiEndpoint(event.target.value);setApiConsent(false);}} placeholder={QWEN_ENDPOINT_DEFAULT} spellCheck={false}/></label>}
             <p className="ai-settings-help">Ключ хранится в системном хранилище секретов ОС. {apiProvider==='qwen'?'Ключ Qwen и endpoint должны относиться к одному региону Alibaba Cloud. ':''}Поддерживается только HTTPS.</p>

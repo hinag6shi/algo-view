@@ -74,6 +74,7 @@ fn ai_delete_api_key(provider: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn ai_analyze_api(
+    mode: String,
     provider: String,
     model: String,
     endpoint: String,
@@ -81,7 +82,7 @@ async fn ai_analyze_api(
     language: String,
 ) -> Result<ai::Recognition, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        ai_api::analyze(&provider, &model, &endpoint, &language, &source)
+        ai_api::analyze(&mode, &provider, &model, &endpoint, &language, &source)
     })
     .await
     .map_err(|e| e.to_string())?
