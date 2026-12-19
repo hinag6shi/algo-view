@@ -386,6 +386,8 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
     let mut loops = 0;
     let mut indexed = 0;
     let mut recursive = 0;
+    let mut lower_partition = false;
+    let mut upper_partition = false;
     let mut compare = false;
     let mut writes = false;
     while let Some(n) = stack.pop() {
@@ -398,6 +400,20 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
             }
         }
         match n.kind() {
+            "if_clause" if n.parent().is_some_and(|p| p.kind() == "list_comprehension") => {
+                if let Some(condition) = named_child_kind(n, "comparison_operator") {
+                    let operands = named_children(condition);
+                    if operands.len() == 2
+                        && operands[1].utf8_text(source.as_bytes()).ok() == Some("pivot")
+                    {
+                        let operator = source
+                            .get(operands[0].end_byte()..operands[1].start_byte())?
+                            .trim();
+                        lower_partition |= operator == "<";
+                        upper_partition |= operator == ">";
+                    }
+                }
+            }
             "identifier" | "field_identifier" | "type_identifier" => {
                 ids.insert(n.utf8_text(source.as_bytes()).ok()?);
             }
@@ -452,6 +468,14 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
         ("Tree traversal", "recursive", "tree", "tree", "call_stack")
     } else if fields.contains("next") && loops > 0 && has(&["Node", "head", "value"]) {
         ("Traversal", "iterative", "linked list", "list", "flowchart")
+    } else if recursive >= 2 && indexed > 0 && lower_partition && upper_partition {
+        (
+            "Quick Sort",
+            "recursive partition",
+            "array",
+            "array",
+            "call_stack",
+        )
     } else if loops >= 2 && indexed >= 3 && compare && (writes || has(&["swap"])) {
         ("Sorting", "comparison", "array", "array", "flowchart")
     } else if recursive > 0 {
@@ -474,6 +498,25 @@ pub fn classify(source: &str, language: &str) -> Option<Recognition> {
 #[cfg(test)]
 mod classification_tests {
     use super::classify;
+    #[test]
+    fn recognizes_recursive_partition_sort_instead_of_generic_recursion() {
+        let source = r#"def quick_sort(arr):
+    if len(arr) <= 1:
+        return arr
+    pivot = arr[len(arr) // 2]
+    left = [x for x in arr if x < pivot]
+    middle = [x for x in arr if x == pivot]
+    right = [x for x in arr if x > pivot]
+    return quick_sort(left) + middle + quick_sort(right)
+
+for data in [[], [-5, 10, -3, 0, 8, -10]]:
+    assert quick_sort(data) == sorted(data)
+"#;
+        let result = classify(source, "python").unwrap();
+        assert_eq!(result.algorithm, "Quick Sort");
+        assert_eq!(result.visualization, "array");
+    }
+
     #[test]
     fn distinguishes_frontier_operations() {
         for (op, expected) in [("pop", "DFS"), ("popleft", "BFS")] {
