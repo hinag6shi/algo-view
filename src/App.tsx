@@ -359,7 +359,7 @@ function SnapshotCallStack({snapshot}:{snapshot:Snapshot|null}) {
   return <article className="viz-card snapshot-stack"><div className="viz-title"><div><strong>Стек вызовов</strong><span>Кадры из выбранного снимка отладчика</span></div><small>{snapshot?.frames?.length??0} кадров</small></div>{snapshot?.frames?.length?<ol>{snapshot.frames.map((frame,index)=><li key={`${frame.id}-${index}`}><strong>{frame.name}{snapshot.frames?.slice(0,index).some(f=>f.name===frame.name) && " · рекурсия"}</strong><span>строка {frame.line}</span></li>)}</ol>:<p className="viz-caption">В выбранном снимке отладчик не передал кадры стека.</p>}</article>;
 }
 
-function Visualizations({ snapshot, previous, flowchart, mode, recognition, analysisError, onMode, onLine }: { snapshot: Snapshot | null; previous: Snapshot | undefined; flowchart:Flowchart; mode:string; recognition:AiRecognition|null; analysisError:string; onMode:(mode:string)=>void; onLine:(line:number)=>void }) {
+function Visualizations({ snapshot, previous, flowchart, recognition, analysisError, onLine }: { snapshot: Snapshot | null; previous: Snapshot | undefined; flowchart:Flowchart; recognition:AiRecognition|null; analysisError:string; onLine:(line:number)=>void }) {
   const candidates = visualizationCandidates(snapshot);
   const indexNames = /^(i|j|k|left|right|low|high|mid|lo|hi|start|end|pivot_index)$/i;
   const positions = (snapshot?.variables ?? []).flatMap((variable) => {
@@ -402,16 +402,29 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
   const rankedViews = [...new Set(recognition ? [recognition.visualization, ...recognition.alternatives] : [])].filter(supports);
   const automatic = rankedViews[0] ?? autoFallback;
   const viewLabels: Record<string, string> = {graph:'Граф',tree:'Дерево',list:'Список',array:'Массив',table:'Таблица',flowchart:'Блок-схема',call_stack:'Стек вызовов'};
-  const chosen=mode==='auto'?automatic:mode;
-  const filtered=chosen==='auto'?visualizations:visualizations.filter((card)=>{
+  const chosen = automatic;
+  const filtered=visualizations.filter((card)=>{
     const key=String((card as React.ReactElement<{key?:string}>).key??'');
     if(chosen==='graph')return key.includes('graph-'); if(chosen==='tree')return (key.includes('graph-')&&(card as React.ReactElement<{graph?:InferredGraph}>).props.graph?.layout==='tree')||key.includes('heap-'); if(chosen==='list')return key.includes('categories-')||key.includes('array-')||(key.includes('graph-')&&(card as React.ReactElement<{graph?:InferredGraph}>).props.graph?.layout==='list'); if(chosen==='array')return key.includes('array-'); if(chosen==='table')return key.includes('matrix-')||key.includes('mapping-'); return false;
   });
   return <section className="visualizations">
-    <div className="visualization-controls"><h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2><label>Представление<select aria-label="Режим визуализации" value={mode} onChange={(event)=>onMode(event.target.value)}><option value="auto">Auto</option><option value="graph">Граф</option><option value="tree">Дерево</option><option value="list">Список</option><option value="array">Массив</option><option value="table">Таблица</option><option value="flowchart">Блок-схема</option><option value="call_stack">Стек вызовов</option></select></label></div>
-    {recognition && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><small>{recognition.origin}</small><span>{recognition.variant} · {recognition.data_structure}</span>{rankedViews.length > 0 && <ol className="ai-view-ranking">{rankedViews.map(view => <li key={view}>{viewLabels[view]}</li>)}</ol>}</div>}
-    {!recognition && <p className="viz-caption">Представление по снимку отладчика</p>}
-    {analysisError&&mode==='auto'&&<p className="ai-analysis-error" role="status">{analysisError}. Используется представление по данным трассы.</p>}
+    <h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2>
+    <p className="viz-caption">{viewLabels[chosen]} · {recognition?.origin ?? 'Снимок отладчика'}</p>
+    {recognition && !recognition.origin?.endsWith(' · AI') && <div className="ai-recognition">
+      <strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span>
+    </div>}
+    <details className="ai-response">
+      <summary>Ответ ИИ</summary>
+      {recognition?.origin?.endsWith(' · AI') ? <dl>
+        <dt>Источник</dt><dd>{recognition.origin}</dd>
+        <dt>Алгоритм</dt><dd>{recognition.algorithm}</dd>
+        <dt>Вариант</dt><dd>{recognition.variant}</dd>
+        <dt>Структура данных</dt><dd>{recognition.data_structure}</dd>
+        <dt>Предложенное представление</dt><dd>{viewLabels[recognition.visualization]}</dd>
+        {recognition.alternatives.length > 0 && <><dt>Альтернативы</dt><dd>{recognition.alternatives.map(view => viewLabels[view]).join(', ')}</dd></>}
+      </dl> : <p>{recognition ? 'Результат получен анализом кода или трассы.' : 'Ответа модели для этой записи пока нет.'}</p>}
+    </details>
+    {analysisError && <p className="ai-analysis-error" role="status">{analysisError}</p>}
     <div className="visualization-grid">
       {chosen==='flowchart'&&<FlowchartVisualization flow={flowchart} onLine={onLine}/>}
       {chosen==='call_stack'?<SnapshotCallStack snapshot={snapshot}/>:filtered.length > 0 ? filtered : chosen==='flowchart'?null:<p className="viz-empty">В снимке нет данных для этого представления. Реальные значения доступны в инспекторе.</p>}
@@ -464,7 +477,6 @@ function App() {
   const [aiDownload, setAiDownload] = useState<{ id:string; done:number; total:number; cancelled:boolean; finished:boolean; error?:string } | null>(null);
   const [aiRecognition, setAiRecognition] = useState<AiRecognition | null>(null);
   const [flowchart, setFlowchart] = useState<Flowchart>({nodes:[],edges:[]});
-  const [visualizationMode, setVisualizationMode] = useState('auto');
   const [aiError, setAiError] = useState('');
   const [editor, setEditor] = useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const cancelPlay = useRef(false);
@@ -1019,7 +1031,7 @@ function App() {
         <div className="visual-content">
           {viewed?.variablesTruncated && <div className="truncation-note">Список переменных ограничен бюджетом снимка; выполнение и вывод программы не меняются.</div>}
           {layout.workspaceTab === 'overview' && <section id="workspace-overview" role="tabpanel" className="tab-content"><div className="visual-intro">Выберите строку в истории, чтобы сопоставить снимок с кодом. Перемотка показывает сохранённые состояния.</div>{state.history.length > 0 ? <><RuntimePatterns history={state.history.slice(0, state.cursor + 1)}/><ExecutionMap history={state.history.slice(0, state.cursor + 1)} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/></> : <div className="empty">Запустите программу, чтобы записать её реальные состояния.</div>}</section>}
-          {layout.workspaceTab === 'structures' && <section id="workspace-structures" role="tabpanel" className="tab-content">{viewed ? <Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]} flowchart={flowchart} mode={visualizationMode} recognition={aiRecognition} analysisError={aiError} onMode={setVisualizationMode} onLine={(line)=>editor?.revealLineInCenter(line)}/> : <div className="empty">Структуры появятся после запуска программы.</div>}</section>}
+          {layout.workspaceTab === 'structures' && <section id="workspace-structures" role="tabpanel" className="tab-content">{viewed ? <Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]} flowchart={flowchart} recognition={aiRecognition} analysisError={aiError} onLine={(line)=>editor?.revealLineInCenter(line)}/> : <div className="empty">Структуры появятся после запуска программы.</div>}</section>}
           {layout.workspaceTab === 'variables' && <section id="workspace-variables" role="tabpanel" className="tab-content">{viewed?.variables?.length ? <div className="variable-grid">{viewed.variables.map((variable, index) => <VariableView key={`${variable.name}-${index}`} variable={variable} changed={changed.has(variable.name)}/>)}</div> : <div className="empty">Для выбранного снимка нет доступных переменных.</div>}</section>}
           {layout.workspaceTab === 'calls' && <section id="workspace-calls" role="tabpanel" className="tab-content"><CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/><h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame,index) => <div key={frame.id}><strong>{frame.name}{viewed.frames?.slice(0,index).some(f=>f.name===frame.name) && " · рекурсия"}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div></section>}
         </div>
