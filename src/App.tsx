@@ -32,7 +32,7 @@ type Breakpoint = { line: number; condition: string; enabled: boolean; verified?
 type WorkspaceTab = 'overview' | 'structures' | 'variables' | 'calls';
 type DockTab = 'output' | 'terminal';
 type AiModel = { id: string; name: string; size: string; license: string; source: string; installed: boolean };
-type AiRecognition = { algorithm: string; variant: string; data_structure: string; visualization: string; alternatives: string[] };
+type AiRecognition = { origin?: string; algorithm: string; variant: string; data_structure: string; visualization: string; alternatives: string[] };
 type Flowchart = { nodes:Array<{id:number;line:number;label:string;kind:string}>; edges:Array<{from:number;to:number;label?:string|null}> };
 type ApiProvider = 'openai' | 'anthropic' | 'deepseek' | 'qwen';
 const API_DEFAULTS: Record<ApiProvider,{label:string;model:string}> = {
@@ -409,7 +409,8 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
   });
   return <section className="visualizations">
     <div className="visualization-controls"><h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2><label>Представление<select aria-label="Режим визуализации" value={mode} onChange={(event)=>onMode(event.target.value)}><option value="auto">Auto</option><option value="graph">Граф</option><option value="tree">Дерево</option><option value="list">Список</option><option value="array">Массив</option><option value="table">Таблица</option><option value="flowchart">Блок-схема</option><option value="call_stack">Стек вызовов</option></select></label></div>
-    {recognition && mode==='auto' && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span>{rankedViews.length > 0 && <ol className="ai-view-ranking">{rankedViews.map(view => <li key={view}>{viewLabels[view]}</li>)}</ol>}</div>}
+    {recognition && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><small>{recognition.origin}</small><span>{recognition.variant} · {recognition.data_structure}</span>{rankedViews.length > 0 && <ol className="ai-view-ranking">{rankedViews.map(view => <li key={view}>{viewLabels[view]}</li>)}</ol>}</div>}
+    {!recognition && <p className="viz-caption">Представление по снимку отладчика</p>}
     {analysisError&&mode==='auto'&&<p className="ai-analysis-error" role="status">{analysisError}. Используется представление по данным трассы.</p>}
     <div className="visualization-grid">
       {chosen==='flowchart'&&<FlowchartVisualization flow={flowchart} onLine={onLine}/>}
@@ -901,20 +902,25 @@ function App() {
       if (evidence || inferred) {
         const graph=evidence?.id==='graph-traversal';
         const compatible=inferred && (!evidence || inferred.visualization===(graph?'graph':'array'));
-        setAiRecognition(compatible ? inferred : {
+        setAiRecognition(compatible ? { ...inferred, origin: "Анализ кода · без AI" } : {
+          origin: "Трассировка · без AI",
           algorithm:evidence!.title,variant:'по трассе',data_structure:graph?'graph':'array',
           visualization:graph?'graph':'array', alternatives:['flowchart']
         });
-      } else if (patterns.some(p=>p.id.startsWith('recursion:'))) {
-        setAiRecognition({algorithm:'Рекурсия',variant:'по трассе',data_structure:'стек',visualization:'call_stack',alternatives:['flowchart']});
-      } else if (aiMode === 'local' && aiSelected) {
-        try { setAiRecognition(await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language })); }
-        catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
-      } else if (aiMode === 'api') {
-        if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
-        else {
-          try { setAiRecognition(await invoke<AiRecognition>('ai_analyze_api', { mode:apiMode,provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language })); }
-          catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
+      } else {
+        if (patterns.some(p=>p.id.startsWith('recursion:'))) {
+          setAiRecognition({origin:'Трассировка · без AI',algorithm:'Рекурсия',variant:'по трассе',data_structure:'стек',visualization:'call_stack',alternatives:['flowchart']});
+        }
+
+        if (aiMode === 'local' && aiSelected) {
+          try { setAiRecognition({ ...await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language }), origin: 'Локальная модель · AI' }); }
+          catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
+        } else if (aiMode === 'api') {
+          if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
+          else {
+            try { setAiRecognition({ ...await invoke<AiRecognition>('ai_analyze_api', { mode:apiMode,provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language }), origin: `${API_DEFAULTS[apiProvider].label} · AI` }); }
+            catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
+          }
         }
       }
     }
