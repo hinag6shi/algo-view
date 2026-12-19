@@ -211,7 +211,11 @@ impl SessionManager {
             .client
             .request(command, json!({"threadId":thread_id}), TIMEOUT)
             .map_err(|e| e.to_string())?;
-        snapshot(session)
+        let result = snapshot(session);
+        if !matches!(&result, Ok(value) if value["status"] == "stopped") {
+            *current = None;
+        }
+        result
     }
 }
 
