@@ -30,8 +30,14 @@ fn ai_cancel_download(state: State<'_, ModelManager>) {
     state.cancel_download();
 }
 #[tauri::command]
-fn ai_import_model(state: State<'_, ModelManager>, path: String) -> Result<ai::ModelInfo, String> {
-    state.import(path)
+async fn ai_import_model(
+    state: State<'_, ModelManager>,
+    path: String,
+) -> Result<ai::ModelInfo, String> {
+    let manager = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || manager.import(path))
+        .await
+        .map_err(|e| e.to_string())?
 }
 #[tauri::command]
 fn ai_remove_model(state: State<'_, ModelManager>, id: String) -> Result<(), String> {

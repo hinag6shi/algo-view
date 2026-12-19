@@ -65,7 +65,7 @@ impl ModelManager {
         [
       ("qwen35-08-q4", "Qwen3.5 0.8B · Q4_0", "≈563 MiB", "Apache-2.0", "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf"),
       ("qwen38-distill-2b-q4", "Qwen3.8 Distill 2B · Q4_K_M", "≈1.31 GiB", "Apache-2.0 · community distill", "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/resolve/main/Qwen3.8-2B-Q4_K_M.gguf")
-    ].into_iter().map(|(id,name,size,license,_)| ModelInfo { id:id.into(), name:name.into(), size:size.into(), license:license.into(), source: if id.starts_with("qwen35") {"ggml-org/Qwen3.5-0.8B-GGUF"} else {"empero-ai/Qwen3.8-2B-Distill-GGUF"}.into(), installed:self.destination(id).map(|p|p.is_file()).unwrap_or(false) }).chain(fs::read_dir(&self.root).into_iter().flatten().flatten().filter_map(|entry|{let path=entry.path();if path.extension()?.to_str()?!="gguf"{return None}let id=path.file_stem()?.to_string_lossy().into_owned();if ["qwen35-08-q4","qwen38-distill-2b-q4"].contains(&id.as_str()){return None}let size=entry.metadata().ok()?.len()/1024/1024;Some(ModelInfo{id:id.clone(),name:id,size:format!("{size} MiB"),license:"По лицензии исходной модели".into(),source:"Импортированная модель".into(),installed:true})})).collect()
+    ].into_iter().map(|(id,name,size,license,_)| ModelInfo { id:id.into(), name:name.into(), size:size.into(), license:license.into(), source: if id.starts_with("qwen35") {"ggml-org/Qwen3.5-0.8B-GGUF"} else {"empero-ai/Qwen3.8-2B-Distill-GGUF"}.into(), installed:self.destination(id).map(|p|p.is_file()).unwrap_or(false) }).chain(fs::read_dir(&self.root).into_iter().flatten().flatten().filter_map(|entry|{let path=entry.path();if path.extension()?.to_str()?!="gguf"{return None}let id=path.file_stem()?.to_string_lossy().into_owned();if ["qwen35-08-q4","qwen38-distill-2b-q4","Qwen3.5-0.8B-Q4_0","Qwen3.8-2B-Q4_K_M"].contains(&id.as_str()){return None}let size=entry.metadata().ok()?.len()/1024/1024;Some(ModelInfo{id:id.clone(),name:id,size:format!("{size} MiB"),license:"По лицензии исходной модели".into(),source:"Импортированная модель".into(),installed:true})})).collect()
     }
     fn destination(&self, id: &str) -> Result<PathBuf, String> {
         let name = match id {
@@ -77,6 +77,9 @@ impl ModelManager {
     }
     pub fn start_download(&self, id: String) -> Result<(), String> {
         let dest = self.destination(&id)?;
+        if dest.exists() {
+            return Err("Модель уже установлена".into());
+        }
         let url = match id.as_str() { "qwen35-08-q4" => "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf", "qwen38-distill-2b-q4" => "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/resolve/main/Qwen3.8-2B-Q4_K_M.gguf", _ => unreachable!() };
         let mut active = self
             .active
@@ -100,6 +103,7 @@ impl ModelManager {
         *active = Some(state.clone());
         drop(active);
         thread::spawn(move || {
+            let tmp = dest.with_extension("gguf.part");
             let result = (|| -> Result<(), String> {
                 let response = reqwest::blocking::get(url)
                     .map_err(|e| e.to_string())?
@@ -109,8 +113,13 @@ impl ModelManager {
                     .total
                     .store(response.content_length().unwrap_or(0), Ordering::Relaxed);
                 let mut reader = response;
-                let tmp = dest.with_extension("gguf.part");
-                let mut file = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+                let mut file = fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&tmp)
+                    .map_err(|e| e.to_string())?;
                 let mut buf = [0u8; 128 * 1024];
                 loop {
                     if state.cancel.load(Ordering::Relaxed) {
@@ -132,9 +141,14 @@ impl ModelManager {
                     let _ = fs::remove_file(&tmp);
                     return Err("Скачанный файл не является GGUF-моделью".into());
                 }
+                drop(file);
+                if state.cancel.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
                 fs::rename(&tmp, &dest).map_err(|e| e.to_string())?;
                 Ok(())
             })();
+            let _ = fs::remove_file(&tmp);
             if let Err(e) = result {
                 if let Ok(mut err) = state.error.lock() {
                     *err = Some(e);
@@ -180,7 +194,23 @@ impl ModelManager {
         }
         let name = path.file_name().ok_or("Некорректный путь")?;
         let target = self.root.join(name);
-        fs::copy(path, &target).map_err(|e| e.to_string())?;
+        if target.exists() {
+            return Err("Модель с таким именем уже установлена".into());
+        }
+        let staged = target.with_extension("import.part");
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+            .map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+        let result = std::io::copy(&mut file, &mut output).and_then(|_| output.sync_all());
+        drop(output);
+        let result = result.and_then(|_| fs::rename(&staged, &target));
+        if let Err(error) = result {
+            let _ = fs::remove_file(staged);
+            return Err(error.to_string());
+        }
         Ok(ModelInfo {
             id: target.file_stem().unwrap().to_string_lossy().into_owned(),
             name: name.to_string_lossy().into_owned(),
@@ -446,4 +476,31 @@ mod evaluation {
         );
         assert!(correct > 0);
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an existing GGUF via ALGO_VIEW_TEST_GGUF"]
+fn imported_model_lifecycle() {
+    let root = std::env::temp_dir().join(format!("algo-view-model-test-{}", std::process::id()));
+    let manager = ModelManager::new(root.clone());
+    let path = std::env::var("ALGO_VIEW_TEST_GGUF").unwrap();
+    let model = manager.import(path.clone()).unwrap();
+    assert!(manager.import(path).is_err());
+    assert!(manager
+        .catalog()
+        .iter()
+        .any(|item| item.id == model.id && item.installed));
+    manager.set_selected(Some(model.id.clone())).unwrap();
+    let recognition = analyze(
+        &manager.selected_path().unwrap(),
+        "python",
+        "print(sorted([3,1,2]))",
+    )
+    .unwrap();
+    assert!(!recognition.algorithm.is_empty());
+    unload_model();
+    manager.remove(model.id).unwrap();
+    assert!(manager.selected_path().is_none());
+    fs::remove_dir(root).unwrap();
 }
