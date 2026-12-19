@@ -18,6 +18,14 @@ fn ai_models(state: State<'_, ModelManager>) -> Vec<ai::ModelInfo> {
     state.catalog()
 }
 #[tauri::command]
+fn ai_model_directory(state: State<'_, ModelManager>) -> Result<String, String> {
+    state.model_directory()
+}
+#[tauri::command]
+fn ai_set_model_directory(state: State<'_, ModelManager>, path: String) -> Result<String, String> {
+    state.set_model_directory(path)
+}
+#[tauri::command]
 fn ai_start_download(state: State<'_, ModelManager>, id: String) -> Result<(), String> {
     state.start_download(id)
 }
@@ -344,6 +352,8 @@ fn main() {
             terminal_resize,
             terminal_stop,
             ai_models,
+            ai_model_directory,
+            ai_set_model_directory,
             ai_start_download,
             ai_download_status,
             ai_cancel_download,

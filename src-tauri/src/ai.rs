@@ -48,7 +48,7 @@ pub struct DownloadInfo {
 
 #[derive(Clone)]
 pub struct ModelManager {
-    root: PathBuf,
+    root: Arc<Mutex<PathBuf>>,
     active: Arc<std::sync::Mutex<Option<Arc<Download>>>>,
     selected: Arc<std::sync::Mutex<Option<String>>>,
 }
@@ -57,16 +57,43 @@ impl ModelManager {
     pub fn new(root: PathBuf) -> Self {
         let _ = fs::create_dir_all(&root);
         Self {
-            root,
+            root: Arc::new(Mutex::new(root)),
             active: Arc::default(),
             selected: Arc::default(),
         }
     }
+    fn root_path(&self) -> Result<PathBuf, String> {
+        self.root
+            .lock()
+            .map(|root| root.clone())
+            .map_err(|_| "Ошибка пути моделей".into())
+    }
+    pub fn model_directory(&self) -> Result<String, String> {
+        Ok(self.root_path()?.to_string_lossy().into_owned())
+    }
+    pub fn set_model_directory(&self, path: String) -> Result<String, String> {
+        if self
+            .active
+            .lock()
+            .map_err(|_| "Ошибка загрузчика")?
+            .as_ref()
+            .is_some_and(|d| !d.finished.load(Ordering::Relaxed))
+        {
+            return Err("Сначала дождитесь или приостановите загрузку модели".into());
+        }
+        let path = fs::canonicalize(path).map_err(|e| format!("Не удалось открыть папку: {e}"))?;
+        if !path.is_dir() {
+            return Err("Нужно выбрать папку".into());
+        }
+        *self.root.lock().map_err(|_| "Ошибка пути моделей")? = path.clone();
+        Ok(path.to_string_lossy().into_owned())
+    }
     pub fn catalog(&self) -> Vec<ModelInfo> {
+        let root = self.root_path().unwrap_or_default();
         [
       ("qwen35-08-q4", "Qwen3.5 0.8B · Q4_0", "≈563 MiB", "Apache-2.0", "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf"),
       ("qwen38-distill-2b-q4", "Qwen3.8 Distill 2B · Q4_K_M", "≈1.31 GiB", "Apache-2.0 · community distill", "https://huggingface.co/empero-ai/Qwen3.8-2B-Distill-GGUF/resolve/main/Qwen3.8-2B-Q4_K_M.gguf")
-        ].into_iter().map(|(id,name,size,license,_)| { let dest=self.destination(id).ok(); let installed=dest.as_ref().is_some_and(|p|p.is_file()); let resumable_bytes=dest.as_ref().and_then(|p|fs::metadata(p.with_extension("gguf.part")).ok()).map_or(0,|m|m.len()); ModelInfo { id:id.into(), name:name.into(), size:size.into(), license:license.into(), source: if id.starts_with("qwen35") {"ggml-org/Qwen3.5-0.8B-GGUF"} else {"empero-ai/Qwen3.8-2B-Distill-GGUF"}.into(), installed, resumable_bytes } }).chain(fs::read_dir(&self.root).into_iter().flatten().flatten().filter_map(|entry|{let path=entry.path();if path.extension()?.to_str()?!="gguf"{return None}let id=path.file_stem()?.to_string_lossy().into_owned();if ["qwen35-08-q4","qwen38-distill-2b-q4","Qwen3.5-0.8B-Q4_0","Qwen3.8-2B-Q4_K_M"].contains(&id.as_str()){return None}let size=entry.metadata().ok()?.len()/1024/1024;Some(ModelInfo{id:id.clone(),name:id,size:format!("{size} MiB"),license:"По лицензии исходной модели".into(),source:"Импортированная модель".into(),installed:true,resumable_bytes:0})})).collect()
+        ].into_iter().map(|(id,name,size,license,_)| { let dest=self.destination(id).ok(); let installed=dest.as_ref().is_some_and(|p|p.is_file()); let resumable_bytes=dest.as_ref().and_then(|p|fs::metadata(p.with_extension("gguf.part")).ok()).map_or(0,|m|m.len()); ModelInfo { id:id.into(), name:name.into(), size:size.into(), license:license.into(), source: if id.starts_with("qwen35") {"ggml-org/Qwen3.5-0.8B-GGUF"} else {"empero-ai/Qwen3.8-2B-Distill-GGUF"}.into(), installed, resumable_bytes } }).chain(fs::read_dir(&root).into_iter().flatten().flatten().filter_map(|entry|{let path=entry.path();if path.extension()?.to_str()?!="gguf"{return None}let id=path.file_stem()?.to_string_lossy().into_owned();if ["qwen35-08-q4","qwen38-distill-2b-q4","Qwen3.5-0.8B-Q4_0","Qwen3.8-2B-Q4_K_M"].contains(&id.as_str()){return None}let size=entry.metadata().ok()?.len()/1024/1024;Some(ModelInfo{id:id.clone(),name:id,size:format!("{size} MiB"),license:"По лицензии исходной модели".into(),source:"Импортированная модель".into(),installed:true,resumable_bytes:0})})).collect()
     }
     fn destination(&self, id: &str) -> Result<PathBuf, String> {
         let name = match id {
@@ -74,7 +101,10 @@ impl ModelManager {
             "qwen38-distill-2b-q4" => "Qwen3.8-2B-Q4_K_M.gguf",
             _ => return Err("Неизвестная модель".into()),
         };
-        Ok(self.root.join(format!("{id}.gguf")).with_file_name(name))
+        Ok(self
+            .root_path()?
+            .join(format!("{id}.gguf"))
+            .with_file_name(name))
     }
     pub fn start_download(&self, id: String) -> Result<(), String> {
         let dest = self.destination(&id)?;
@@ -214,7 +244,7 @@ impl ModelManager {
             return Err("Файл не содержит корректный GGUF заголовок".into());
         }
         let name = path.file_name().ok_or("Некорректный путь")?;
-        let target = self.root.join(name);
+        let target = self.root_path()?.join(name);
         if target.exists() {
             return Err("Модель с таким именем уже установлена".into());
         }
@@ -253,9 +283,9 @@ impl ModelManager {
             if safe.components().count() != 1 || safe.file_name().is_none() {
                 return Err("Некорректный идентификатор".into());
             }
-            self.root.join(format!("{id}.gguf"))
+            self.root_path()?.join(format!("{id}.gguf"))
         };
-        if !path.starts_with(&self.root) {
+        if !path.starts_with(self.root_path()?) {
             return Err("Некорректный путь".into());
         }
         fs::remove_file(path).map_err(|e| e.to_string())
@@ -264,7 +294,7 @@ impl ModelManager {
         if let Some(v) = id.as_ref() {
             let p = self.destination(v).or_else(|_| {
                 if Path::new(v).components().count() == 1 {
-                    Ok::<PathBuf, String>(self.root.join(format!("{v}.gguf")))
+                    Ok::<PathBuf, String>(self.root_path()?.join(format!("{v}.gguf")))
                 } else {
                     Err("Некорректная модель".into())
                 }
@@ -283,7 +313,7 @@ impl ModelManager {
             .filter(|p| p.is_file())
             .or_else(|| {
                 if Path::new(&id).components().count() == 1 {
-                    let p = self.root.join(format!("{id}.gguf"));
+                    let p = self.root_path().ok()?.join(format!("{id}.gguf"));
                     p.is_file().then_some(p)
                 } else {
                     None
