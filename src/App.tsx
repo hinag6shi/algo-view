@@ -414,7 +414,7 @@ function Visualizations({ snapshot, previous, flowchart, recognition, analysisEr
       <strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span>
     </div>}
     <details className="ai-response">
-      <summary>Ответ ИИ</summary>
+      <summary>{recognition?.origin?.endsWith(' · AI') ? 'Ответ ИИ' : 'Статус ИИ'}</summary>
       {recognition?.origin?.endsWith(' · AI') ? <dl>
         <dt>Источник</dt><dd>{recognition.origin}</dd>
         <dt>Алгоритм</dt><dd>{recognition.algorithm}</dd>
@@ -422,7 +422,7 @@ function Visualizations({ snapshot, previous, flowchart, recognition, analysisEr
         <dt>Структура данных</dt><dd>{recognition.data_structure}</dd>
         <dt>Предложенное представление</dt><dd>{viewLabels[recognition.visualization]}</dd>
         {recognition.alternatives.length > 0 && <><dt>Альтернативы</dt><dd>{recognition.alternatives.map(view => viewLabels[view]).join(', ')}</dd></>}
-      </dl> : <p>{recognition ? 'Результат получен анализом кода или трассы.' : 'Ответа модели для этой записи пока нет.'}</p>}
+      </dl> : <p>{recognition ? 'ИИ не вызывался: алгоритм уже распознан по коду или трассировке.' : 'ИИ ещё не запускался для этого кода.'}</p>}
     </details>
     {analysisError && <p className="ai-analysis-error" role="status">{analysisError}</p>}
     <div className="visualization-grid">
