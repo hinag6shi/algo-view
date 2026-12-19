@@ -160,7 +160,7 @@ function collectionLabels(variable: Variable | undefined): string[] {
   return (variable.children ?? []).map(displayScalar).filter((value): value is string => value !== undefined);
 }
 
-function graphTraversalState(snapshot: Snapshot | null, graph: InferredGraph) {
+function graphTraversalState(snapshot: Snapshot | null, graph: InferredGraph, previous?: Snapshot): {visited:Set<string>;frontier:Set<string>; newlyVisited:Set<string>;active?:string;traversalLabel?:string;matchedBy?:string} {
   const variables = snapshot?.variables ?? [];
   const visitedVariable = variables.find((variable) => /^(visited|seen|explored|discovered)$/i.test(variable.name.replace(/^['"]|['"]$/g, '')));
   const frontierVariable = variables.find((variable) => /^(queue|stack|frontier|worklist|pending)$/i.test(variable.name.replace(/^['"]|['"]$/g, '')));
@@ -176,14 +176,17 @@ function graphTraversalState(snapshot: Snapshot | null, graph: InferredGraph) {
   };
   const from=scalar(/^(current|node|vertex|v|u)$/i);
   const to=scalar(/^(neighbor|neighbour|n|next_vertex)$/i);
-  const active=from && to && frontierVariable && visitedVariable ? JSON.stringify([from,to]) : undefined;
   const frontier = new Set(collectionLabels(frontierVariable).filter((value) => validNodes.has(value)));
+  const prior: {visited:Set<string>;frontier:Set<string>}|undefined = previous && graphTraversalState(previous, graph);
+  const newlyVisited:Set<string>=new Set(prior ? [...visited].filter(node=>!prior.visited.has(node)) : []);
+  const active:string|undefined=from && to && visitedVariable && (newlyVisited.has(to) || (!!prior && frontier.has(to) && !prior.frontier.has(to))) ? JSON.stringify([from,to]) : undefined;
+
   const frontierName = frontierVariable?.name.toLowerCase() ?? '';
   const traversalLabel = /stack/.test(frontierName) ? 'DFS-подобный обход' : /queue/.test(frontierName) ? 'BFS-подобный обход' : undefined;
-  return { active, visited, frontier, traversalLabel, matchedBy: visitedVariable?.name };
+  return { newlyVisited, active, visited, frontier, traversalLabel, matchedBy: visitedVariable?.name };
 }
 
-function GraphVisualization({ graph, index, activeEdge, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>(), visitedNodes = new Set<string>(), frontierNodes = new Set<string>(), traversalLabel }: { graph: InferredGraph; index: number; activeEdge?:string; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string>; visitedNodes?: Set<string>; frontierNodes?: Set<string>; traversalLabel?: string }) {
+function GraphVisualization({ graph, index, newlyVisited, activeEdge, changedEdges = new Set<string>(), matchingNodes = new Set<string>(), matchedBy = [], nodeDetails = new Map<string, string>(), visitedNodes = new Set<string>(), frontierNodes = new Set<string>(), traversalLabel }: { graph: InferredGraph; index: number; newlyVisited?:Set<string>; activeEdge?:string; changedEdges?: Set<string>; matchingNodes?: Set<string>; matchedBy?: string[]; nodeDetails?: Map<string, string>; visitedNodes?: Set<string>; frontierNodes?: Set<string>; traversalLabel?: string }) {
   const visibleNodes = graph.nodes.slice(0, 64);
   const allEdges = graph.directed ? graph.edges : graph.edges.filter((edge, edgeIndex, edges) => {
     const reverse = edges.findIndex((candidate, candidateIndex) => candidateIndex !== edgeIndex && candidate.from === edge.to && candidate.to === edge.from && candidate.weight === edge.weight);
@@ -286,7 +289,7 @@ function GraphVisualization({ graph, index, activeEdge, changedEdges = new Set<s
           <circle cx={point.x} cy={point.y} r="19"/>
           <text x={point.x} y={point.y + 4}>{node.length > 13 ? `${node.slice(0, 12)}…` : node}</text>
           {nodeDetails.has(node) && <text className="graph-node-detail" x={point.x} y={point.y + 33}>{nodeDetails.get(node)}</text>}
-          {visited && <text className="graph-node-state" x={point.x} y={point.y - 26}>посещена</text>}
+          {visited && <text className="graph-node-state" x={point.x} y={point.y - 26}>{newlyVisited?.has(node)?'только что посещена':'посещена'}</text>}
           {frontier && <text className="graph-node-frontier-label" x={point.x} y={point.y + 31}>в очереди</text>}
         </g>;
       })}
@@ -353,7 +356,7 @@ function FlowchartVisualization({ flow, onLine }: { flow:Flowchart; onLine:(line
 }
 
 function SnapshotCallStack({snapshot}:{snapshot:Snapshot|null}) {
-  return <article className="viz-card snapshot-stack"><div className="viz-title"><div><strong>Стек вызовов</strong><span>Кадры из выбранного снимка отладчика</span></div><small>{snapshot?.frames?.length??0} кадров</small></div>{snapshot?.frames?.length?<ol>{snapshot.frames.map((frame,index)=><li key={`${frame.id}-${index}`}><strong>{frame.name}</strong><span>строка {frame.line}</span></li>)}</ol>:<p className="viz-caption">В выбранном снимке отладчик не передал кадры стека.</p>}</article>;
+  return <article className="viz-card snapshot-stack"><div className="viz-title"><div><strong>Стек вызовов</strong><span>Кадры из выбранного снимка отладчика</span></div><small>{snapshot?.frames?.length??0} кадров</small></div>{snapshot?.frames?.length?<ol>{snapshot.frames.map((frame,index)=><li key={`${frame.id}-${index}`}><strong>{frame.name}{snapshot.frames?.slice(0,index).some(f=>f.name===frame.name) && " · рекурсия"}</strong><span>строка {frame.line}</span></li>)}</ol>:<p className="viz-caption">В выбранном снимке отладчик не передал кадры стека.</p>}</article>;
 }
 
 function Visualizations({ snapshot, previous, flowchart, mode, recognition, analysisError, onMode, onLine }: { snapshot: Snapshot | null; previous: Snapshot | undefined; flowchart:Flowchart; mode:string; recognition:AiRecognition|null; analysisError:string; onMode:(mode:string)=>void; onLine:(line:number)=>void }) {
@@ -366,7 +369,7 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
   });
   const visualizations = candidates.flatMap(({ variable, path, graph, matrix, sequence, categories, mapping, heap }, index) => {
     const name = path.join(' › ');
-    const traversal = graph ? graphTraversalState(snapshot, graph) : undefined;
+    const traversal = graph ? graphTraversalState(snapshot, graph, previous) : undefined;
     const graphMatchNames = new Set(['visited', 'seen', 'path', 'frontier', 'queue', 'stack', 'current', 'node', 'vertex', 'target', 'start', 'goal', 'neighbor', 'neighbour', 'source', 'destination', 'u', 'v']);
     const matchingValues = graph ? (snapshot?.variables ?? []).flatMap((item) => {
       const itemName = item.name.replace(/^['"]|['"]$/g, '').toLowerCase();
@@ -386,7 +389,7 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
       }
     }
     return [
-      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} activeEdge={traversal?.active} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={[...new Set([...matchedBy, ...(traversal?.matchedBy ? [traversal.matchedBy] : [])])]} visitedNodes={traversal?.visited} frontierNodes={traversal?.frontier} traversalLabel={traversal?.traversalLabel} nodeDetails={nodeDetails}/> ,
+      graph && <GraphVisualization key={`graph-${name}`} graph={{ ...graph, name }} index={index} newlyVisited={traversal?.newlyVisited} activeEdge={traversal?.active} changedEdges={changedGraphEdges(previous, snapshot!, path)} matchingNodes={matchingNodes} matchedBy={[...new Set([...matchedBy, ...(traversal?.matchedBy ? [traversal.matchedBy] : [])])]} visitedNodes={traversal?.visited} frontierNodes={traversal?.frontier} traversalLabel={traversal?.traversalLabel} nodeDetails={nodeDetails}/> ,
       matrix && <MatrixVisualization key={`matrix-${name}`} variable={{ ...variable, name }} values={matrix} changed={changedMatrixCells(previous, snapshot!, path)}/> ,
       sequence && <ArrayVisualization key={`array-${name}`} variable={{ ...variable, name }} values={sequence} changed={changedSequenceIndices(previous, snapshot!, path)} positions={positions.filter((position) => position.index >= 0 && position.index < sequence.length)}/> ,
       heap && <HeapVisualization key={`heap-${name}`} variable={{ ...variable, name }} values={heap}/> ,
@@ -892,7 +895,8 @@ function App() {
         state.setResult(snapshot);
       }
       const history = useApp.getState().history;
-      const evidence = analyzeRuntimePatterns(history).find(p=>p.id.startsWith('sort:') || p.id.startsWith('binary-search:') || p.id==='graph-traversal');
+      const patterns = analyzeRuntimePatterns(history);
+      const evidence = patterns.find(p=>p.id.startsWith('sort:') || p.id.startsWith('binary-search:') || p.id==='graph-traversal');
       const inferred = await invoke<AiRecognition|null>('classify_source',{source:state.source,language:state.language}).catch(()=>null);
       if (evidence || inferred) {
         const graph=evidence?.id==='graph-traversal';
@@ -901,6 +905,8 @@ function App() {
           algorithm:evidence!.title,variant:'по трассе',data_structure:graph?'graph':'array',
           visualization:graph?'graph':'array', alternatives:['flowchart']
         });
+      } else if (patterns.some(p=>p.id.startsWith('recursion:'))) {
+        setAiRecognition({algorithm:'Рекурсия',variant:'по трассе',data_structure:'стек',visualization:'call_stack',alternatives:['flowchart']});
       } else if (aiMode === 'local' && aiSelected) {
         try { setAiRecognition(await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language })); }
         catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
@@ -1010,7 +1016,7 @@ function App() {
           {layout.workspaceTab === 'overview' && <section id="workspace-overview" role="tabpanel" className="tab-content"><div className="visual-intro">Выберите строку в истории, чтобы сопоставить снимок с кодом. Перемотка показывает сохранённые состояния.</div>{state.history.length > 0 ? <><RuntimePatterns history={state.history.slice(0, state.cursor + 1)}/><ExecutionMap history={state.history.slice(0, state.cursor + 1)} language={state.language} onSelect={(activity) => { setReplaying(false); state.setCursor(activity.lastStep); editor?.revealLineInCenter(activity.line); }}/></> : <div className="empty">Запустите программу, чтобы записать её реальные состояния.</div>}</section>}
           {layout.workspaceTab === 'structures' && <section id="workspace-structures" role="tabpanel" className="tab-content">{viewed ? <Visualizations snapshot={viewed} previous={state.history[state.cursor - 1]} flowchart={flowchart} mode={visualizationMode} recognition={aiRecognition} analysisError={aiError} onMode={setVisualizationMode} onLine={(line)=>editor?.revealLineInCenter(line)}/> : <div className="empty">Структуры появятся после запуска программы.</div>}</section>}
           {layout.workspaceTab === 'variables' && <section id="workspace-variables" role="tabpanel" className="tab-content">{viewed?.variables?.length ? <div className="variable-grid">{viewed.variables.map((variable, index) => <VariableView key={`${variable.name}-${index}`} variable={variable} changed={changed.has(variable.name)}/>)}</div> : <div className="empty">Для выбранного снимка нет доступных переменных.</div>}</section>}
-          {layout.workspaceTab === 'calls' && <section id="workspace-calls" role="tabpanel" className="tab-content"><CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/><h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame) => <div key={frame.id}><strong>{frame.name}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div></section>}
+          {layout.workspaceTab === 'calls' && <section id="workspace-calls" role="tabpanel" className="tab-content"><CallTreeVisualization history={state.history.slice(0, state.cursor + 1)}/><h2>ТЕКУЩИЙ СТЕК ВЫЗОВОВ</h2><div className="stack-list">{viewed?.frames?.map((frame,index) => <div key={frame.id}><strong>{frame.name}{viewed.frames?.slice(0,index).some(f=>f.name===frame.name) && " · рекурсия"}</strong><span>строка {frame.line}</span></div>) ?? <p>Пока нет активного кадра.</p>}</div></section>}
         </div>
       </section>
       </>}
