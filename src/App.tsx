@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import Editor, { loader } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
 import EditorWorker from '../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
-import { Activity, Braces, Check, ChevronDown, ChevronUp, Gauge, GitBranch, Network, Palette, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
+import { Activity, Braces, Check, ChevronDown, ChevronUp, Gauge, GitBranch, Network, Settings, PanelBottom, PanelsTopLeft, Play, RotateCw, SquareTerminal, X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
@@ -399,7 +399,9 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
   });
   const autoFallback=candidates.some((item)=>item.graph?.layout==='tree'||item.heap)?'tree':candidates.some(item=>item.graph?.layout==='list')?'list':candidates.some((item)=>item.graph)?'graph':candidates.some((item)=>item.matrix||item.mapping)?'table':candidates.some((item)=>item.sequence)?'array':candidates.some((item)=>item.categories)?'list':snapshot?.frames?.some((f,i,a)=>a.findIndex(x=>x.name===f.name)!==i)?'call_stack':'flowchart';
   const supports=(view:string)=>view==='flowchart'||(view==='call_stack'&&(snapshot?.frames?.length??0)>0)||(view==='graph'&&candidates.some((item)=>item.graph))||(view==='tree'&&candidates.some((item)=>item.graph?.layout==='tree'||item.heap))||(view==='list'&&candidates.some((item)=>item.categories||item.sequence||item.graph?.layout==='list'))||(view==='array'&&candidates.some((item)=>item.sequence))||(view==='table'&&candidates.some((item)=>item.matrix||item.mapping));
-  const automatic=recognition && supports(recognition.visualization) ? recognition.visualization : autoFallback;
+  const rankedViews = [...new Set(recognition ? [recognition.visualization, ...recognition.alternatives] : [])].filter(supports);
+  const automatic = rankedViews[0] ?? autoFallback;
+  const viewLabels: Record<string, string> = {graph:'Граф',tree:'Дерево',list:'Список',array:'Массив',table:'Таблица',flowchart:'Блок-схема',call_stack:'Стек вызовов'};
   const chosen=mode==='auto'?automatic:mode;
   const filtered=chosen==='auto'?visualizations:visualizations.filter((card)=>{
     const key=String((card as React.ReactElement<{key?:string}>).key??'');
@@ -407,7 +409,7 @@ function Visualizations({ snapshot, previous, flowchart, mode, recognition, anal
   });
   return <section className="visualizations">
     <div className="visualization-controls"><h2>ВИЗУАЛИЗАЦИИ ДАННЫХ</h2><label>Представление<select aria-label="Режим визуализации" value={mode} onChange={(event)=>onMode(event.target.value)}><option value="auto">Auto</option><option value="graph">Граф</option><option value="tree">Дерево</option><option value="list">Список</option><option value="array">Массив</option><option value="table">Таблица</option><option value="flowchart">Блок-схема</option><option value="call_stack">Стек вызовов</option></select></label></div>
-    {recognition && mode==='auto' && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span><small>Рекомендация: {recognition.visualization}{recognition.alternatives.length?` · также ${recognition.alternatives.join(', ')}`:''}</small></div>}
+    {recognition && mode==='auto' && <div className="ai-recognition"><strong>{recognition.algorithm}</strong><span>{recognition.variant} · {recognition.data_structure}</span>{rankedViews.length > 0 && <ol className="ai-view-ranking">{rankedViews.map(view => <li key={view}>{viewLabels[view]}</li>)}</ol>}</div>}
     {analysisError&&mode==='auto'&&<p className="ai-analysis-error" role="status">{analysisError}. Используется представление по данным трассы.</p>}
     <div className="visualization-grid">
       {chosen==='flowchart'&&<FlowchartVisualization flow={flowchart} onLine={onLine}/>}
@@ -458,7 +460,6 @@ function App() {
   const [apiEndpoint, setApiEndpoint] = useState(() => localStorage.getItem('algo-view.ai-api-endpoint') ?? QWEN_ENDPOINT_DEFAULT);
   const [apiKeyDraft, setApiKeyDraft] = useState('');
   const [apiHasKey, setApiHasKey] = useState(false);
-  const [apiConsent, setApiConsent] = useState(() => localStorage.getItem('algo-view.ai-api-consent') === 'true');
   const [aiDownload, setAiDownload] = useState<{ id:string; done:number; total:number; cancelled:boolean; finished:boolean; error?:string } | null>(null);
   const [aiRecognition, setAiRecognition] = useState<AiRecognition | null>(null);
   const [flowchart, setFlowchart] = useState<Flowchart>({nodes:[],edges:[]});
@@ -580,7 +581,7 @@ function App() {
       setWindowMenuOpen(false);
       return;
     }
-    const bounds = windowPickerRef.current?.getBoundingClientRect();
+    const bounds = windowPickerRef.current?.querySelector("button")?.getBoundingClientRect();
     if (bounds) {
       const menuWidth = 286;
       setWindowMenuPosition({
@@ -670,7 +671,7 @@ function App() {
   useEffect(() => {
     if (!windowMenuOpen) return;
     const closeOnOutsideClick = (event: PointerEvent) => {
-      if (!windowPickerRef.current?.contains(event.target as Node)) setWindowMenuOpen(false);
+      if (!windowPickerRef.current?.contains(event.target as Node) && !(event.target instanceof Element && event.target.closest(".window-menu"))) setWindowMenuOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -817,7 +818,6 @@ function App() {
   }, [apiProvider,aiMode,themeDialogOpen]);
   useEffect(() => { localStorage.setItem(`algo-view.ai-api-model.${apiProvider}`,apiModel); }, [apiProvider,apiModel]);
   useEffect(() => { localStorage.setItem('algo-view.ai-api-endpoint',apiEndpoint); }, [apiEndpoint]);
-  useEffect(() => { localStorage.setItem('algo-view.ai-api-consent',String(apiConsent)); }, [apiConsent]);
   useEffect(() => { let current=true;const timer=window.setTimeout(()=>void invoke<Flowchart>('build_flowchart',{source:state.source,language:state.language}).then((flow)=>{if(current)setFlowchart(flow)}).catch(()=>setFlowchart({nodes:[],edges:[]})),120);return()=>{current=false;window.clearTimeout(timer)}; }, [state.source,state.language]);
   useEffect(() => { void invoke('ai_select_model', { id: aiSelected || null }).catch(() => undefined); localStorage.setItem('algo-view.ai-model', aiSelected); }, [aiSelected]);
   useEffect(() => {
@@ -911,8 +911,7 @@ function App() {
         try { setAiRecognition(await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language })); }
         catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
       } else if (aiMode === 'api') {
-        if (!apiConsent) setAiError('Разрешите отправку исходного кода выбранному API в настройках.');
-        else if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
+        if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
         else {
           try { setAiRecognition(await invoke<AiRecognition>('ai_analyze_api', { mode:apiMode,provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language })); }
           catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
@@ -957,7 +956,7 @@ function App() {
     finally { setPlaying(false); useApp.getState().setBusy(false); }
   }
   return <main className="app" style={themeStyle}>
-    <header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true"><Braces size={23} strokeWidth={2.6}/></span><strong>algo-view</strong><span className="tag">Визуализатор выполнения</span></div><div className="topbar-actions"><button className="theme-open" onClick={() => setThemeDialogOpen(true)} aria-haspopup="dialog" aria-expanded={themeDialogOpen} title="Настроить тему и цвета"><Palette size={16}/><span>Темы и цвета</span><span className="theme-current">{activeThemeName}</span></button><div className="status"><i aria-hidden="true"/>Локально · {state.adapter}</div></div></header>
+    <header className="topbar"><div className="brand"><span className="brand-mark" aria-hidden="true"><Braces size={23} strokeWidth={2.6}/></span><strong>algo-view</strong><span className="tag">Визуализатор выполнения</span></div><div className="topbar-actions"><button className="theme-open" onClick={() => setThemeDialogOpen(true)} aria-haspopup="dialog" aria-expanded={themeDialogOpen} title="Открыть настройки"><Settings size={16}/><span>Настройки</span><span className="theme-current">{activeThemeName}</span></button><div className="status"><i aria-hidden="true"/>Локально · {state.adapter}</div></div></header>
     <div className="toolbar">
       <div className="language-picker" ref={languagePickerRef}>
         <button className="language-picker-trigger" onClick={toggleLanguageMenu} disabled={state.busy} aria-haspopup="menu" aria-expanded={languageMenuOpen} aria-label={`Язык программы: ${selectedLanguage.name}`}>
@@ -985,15 +984,15 @@ function App() {
       </>}
       <div className="window-picker" ref={windowPickerRef}>
         <button className={`window-menu-trigger ${windowMenuOpen ? 'open' : ''}`} onClick={toggleWindowMenu} aria-expanded={windowMenuOpen} aria-haspopup="true"><span className="window-menu-trigger-icon"><PanelsTopLeft size={15}/></span><span>Окна</span><ChevronDown size={13} className={windowMenuOpen ? 'open' : ''}/></button>
-        {windowMenuOpen && <div className="window-menu" role="group" aria-label="Видимость окон" style={{ top: windowMenuPosition.top, left: windowMenuPosition.left }}>
+      </div>
+    </div>
+    {windowMenuOpen && <div className="window-menu" role="group" aria-label="Видимость окон" style={{ top: windowMenuPosition.top, left: windowMenuPosition.left }}>
           <div className="window-menu-heading"><span className="window-menu-heading-icon"><PanelsTopLeft size={16}/></span><span><strong>РАБОЧЕЕ ПРОСТРАНСТВО</strong><small>Показывать или скрывать панели</small></span><button aria-label="Закрыть меню окон" onClick={() => setWindowMenuOpen(false)}><X size={14}/></button></div>
           <div className="window-menu-section">ПАНЕЛИ СОСТОЯНИЯ</div>
           {([['overview', 'Обзор', 'Ход и карта выполнения', Activity], ['structures', 'Структуры', 'Графы и коллекции', Network], ['variables', 'Переменные', 'Значения текущего шага', Braces], ['calls', 'Вызовы', 'Стек и дерево вызовов', GitBranch]] as Array<[WorkspaceTab, string, string, typeof Activity]>).map(([tab, label, description, Icon]) => <label className="window-menu-item" key={tab}><span className={`window-menu-item-icon ${tab}`}><Icon size={15}/></span><span className="window-menu-item-copy"><strong>{label}</strong><small>{description}</small></span><input type="checkbox" checked={layout.openWorkspaceTabs.includes(tab)} onChange={() => toggleWorkspaceTab(tab)}/></label>)}
           <div className="window-menu-section bottom">НИЖНЯЯ ОБЛАСТЬ</div>
           <label className="window-menu-item"><span className="window-menu-item-icon dock"><PanelBottom size={15}/></span><span className="window-menu-item-copy"><strong>Вывод и терминал</strong><small>Консоль программы и shell</small></span><input type="checkbox" checked={layout.dockVisible} onChange={(event) => updateLayout({ dockVisible: event.target.checked, dockCollapsed: false })}/></label>
-        </div>}
-      </div>
-    </div>
+    </div>}
     <section className="input-panel" aria-label="Ввод программы">
       <div className="input-panel-heading"><strong>СТАНДАРТНЫЙ ВВОД</strong><button onClick={loadInputFile} disabled={state.busy || !workingDirectory}>Загрузить из файла…</button></div>
       <textarea aria-label="Данные стандартного ввода" value={stdinData} onChange={(event) => setStdinData(event.target.value)} rows={2} />
@@ -1046,7 +1045,7 @@ function App() {
       </section>
     {themeDialogOpen && <div className="theme-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setThemeDialogOpen(false); }}>
       <section className="theme-dialog" role="dialog" aria-modal="true" aria-labelledby="theme-dialog-title">
-        <div className="theme-dialog-head"><div><span className="dialog-eyebrow">НАСТРОЙКИ ИНТЕРФЕЙСА</span><h2 id="theme-dialog-title">Темы и цвета</h2></div><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
+        <div className="theme-dialog-head"><div><span className="dialog-eyebrow">НАСТРОЙКИ ИНТЕРФЕЙСА</span><h2 id="theme-dialog-title">Настройки</h2></div><button onClick={() => setThemeDialogOpen(false)} aria-label="Закрыть">×</button></div>
         <p>Выберите готовую тему</p>
         <div className="theme-preset-grid">{THEME_PRESETS.map((preset) => <button key={preset.id} className="theme-preset" aria-pressed={appearance.themeId === preset.id} onClick={() => setAppearance((current) => ({ ...current, themeId: preset.id }))}>
           <span className="theme-swatches" aria-hidden="true"><i style={{ background: preset.colors.background }}/><i style={{ background: preset.colors.panel }}/><i style={{ background: preset.colors.accent }}/></span><span className="theme-preset-name">{preset.name}</span>
@@ -1067,7 +1066,7 @@ function App() {
           <button className="ai-import" disabled={!!aiDownload} onClick={async () => {const file=await open({multiple:false,filters:[{name:'GGUF',extensions:['gguf']}],title:'Импортировать GGUF-модель'});if(typeof file==='string'){try{await invoke('ai_import_model',{path:file});await invoke<AiModel[]>('ai_models').then(setAiModels);}catch(e){setAiError(String(e));}}}}>Импортировать файл GGUF…</button>
           <div className="ai-api-settings">
             <p className="theme-custom-title">Подключение API</p>
-            <label className="ai-model-select">Провайдер<select value={apiProvider} onChange={(event)=>{const next=event.target.value as ApiProvider;setApiProvider(next);setApiModel(localStorage.getItem(`algo-view.ai-api-model.${next}`)??API_DEFAULTS[next].model);setApiKeyDraft('');setApiConsent(false);}}>{Object.entries(API_DEFAULTS).map(([id,info])=><option key={id} value={id}>{info.label}</option>)}</select></label>
+            <label className="ai-model-select">Провайдер<select value={apiProvider} onChange={(event)=>{const next=event.target.value as ApiProvider;setApiProvider(next);setApiModel(localStorage.getItem(`algo-view.ai-api-model.${next}`)??API_DEFAULTS[next].model);setApiKeyDraft('');}}>{Object.entries(API_DEFAULTS).map(([id,info])=><option key={id} value={id}>{info.label}</option>)}</select></label>
             <label className="ai-model-select">Режим анализа<select value={apiMode} onChange={event=>{
               setApiMode(event.target.value);
               localStorage.setItem("algo-view.api-mode",event.target.value);
@@ -1077,12 +1076,11 @@ function App() {
               <option value="accurate">Точный · первые 1600 символов</option>
             </select></label>
             <label className="ai-model-select">Имя модели<input value={apiModel} onChange={(event)=>setApiModel(event.target.value)} placeholder={API_DEFAULTS[apiProvider].model} autoComplete="off"/></label>
-            {apiProvider==='qwen'&&<label className="ai-model-select">HTTPS endpoint<input value={apiEndpoint} onChange={(event)=>{setApiEndpoint(event.target.value);setApiConsent(false);}} placeholder={QWEN_ENDPOINT_DEFAULT} spellCheck={false}/></label>}
+            {apiProvider==='qwen'&&<label className="ai-model-select">HTTPS endpoint<input value={apiEndpoint} onChange={(event)=>{setApiEndpoint(event.target.value);}} placeholder={QWEN_ENDPOINT_DEFAULT} spellCheck={false}/></label>}
             <p className="ai-settings-help">Ключ хранится в системном хранилище секретов ОС. {apiProvider==='qwen'?'Ключ Qwen и endpoint должны относиться к одному региону Alibaba Cloud. ':''}Поддерживается только HTTPS.</p>
             <label className="ai-model-select">API-ключ<input type="password" value={apiKeyDraft} onChange={(event)=>setApiKeyDraft(event.target.value)} placeholder={apiHasKey?'Ключ сохранён · введите новый для замены':'Вставьте API-ключ'} autoComplete="new-password"/></label>
             <div className="ai-api-actions"><button disabled={!apiKeyDraft.trim()} onClick={()=>void invoke('ai_save_api_key',{provider:apiProvider,key:apiKeyDraft}).then(()=>{setApiKeyDraft('');setApiHasKey(true);setAiError('');}).catch((error:unknown)=>setAiError(String(error)))}>Сохранить ключ</button>{apiHasKey&&<button onClick={()=>void invoke('ai_delete_api_key',{provider:apiProvider}).then(()=>{setApiHasKey(false);setApiKeyDraft('');}).catch((error:unknown)=>setAiError(String(error)))}>Удалить ключ</button>}<span>{apiHasKey?'Ключ сохранён в хранилище ОС':'Ключ не сохранён'}</span></div>
-            <label className="ai-api-consent"><input type="checkbox" checked={apiConsent} onChange={(event)=>setApiConsent(event.target.checked)}/><span>Разрешить отправку исходного кода выбранному API при нажатии «Запустить»</span></label>
-            <p className="ai-api-disclosure">При API-анализе исходный код уйдёт выбранному провайдеру. Условия обработки и возможная тарификация зависят от него. Без этого разрешения код не отправляется.</p>
+            <p className="ai-api-disclosure">При API-анализе исходный код уйдёт выбранному провайдеру. Условия обработки и возможная тарификация зависят от него.</p>
           </div>
           {aiDownload && <div className="ai-download" role="status"><span>{aiDownload.cancelled?'Отмена загрузки…':`Загрузка модели · ${aiDownload.total ? `${Math.floor(aiDownload.done/aiDownload.total*100)}%` : `${Math.floor(aiDownload.done/1024/1024)} MiB`}`}</span><progress max={aiDownload.total || 1} value={aiDownload.total ? aiDownload.done : 0}/><button disabled={aiDownload.cancelled} onClick={() => { void invoke('ai_cancel_download'); }}>Отменить</button></div>}
           {aiError && <p className="ai-settings-error" role="alert">{aiError}</p>}
