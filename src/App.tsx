@@ -919,20 +919,20 @@ function App() {
           algorithm:evidence!.title,variant:'по трассе',data_structure:graph?'graph':'array',
           visualization:graph?'graph':'array', alternatives:['flowchart']
         });
-      } else {
-        if (patterns.some(p=>p.id.startsWith('recursion:'))) {
-          setAiRecognition({origin:'Трассировка · без AI',algorithm:'Рекурсия',variant:'по трассе',data_structure:'стек',visualization:'call_stack',alternatives:['flowchart']});
-        }
+      } else if (patterns.some(p=>p.id.startsWith('recursion:'))) {
+        setAiRecognition({origin:'Трассировка · без AI',algorithm:'Рекурсия',variant:'по трассе',data_structure:'стек',visualization:'call_stack',alternatives:['flowchart']});
+      }
 
-        if (aiMode === 'local' && aiSelected) {
-          try { setAiRecognition({ ...await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language }), origin: 'Локальная модель · AI' }); }
-          catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
-        } else if (aiMode === 'api') {
-          if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
-          else {
-            try { setAiRecognition({ ...await invoke<AiRecognition>('ai_analyze_api', { mode:apiMode,provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language }), origin: `${API_DEFAULTS[apiProvider].label} · AI` }); }
-            catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
-          }
+      // Статический анализ и трассировка дают быстрый fallback, но при включённом
+      // AI всё равно запрашиваем модель и показываем именно её отдельный результат.
+      if (aiMode === 'local' && aiSelected) {
+        try { setAiRecognition({ ...await invoke<AiRecognition>('ai_analyze', { source: state.source, language: state.language }), origin: 'Локальная модель · AI' }); }
+        catch (error) { setAiError(`Локальный анализ недоступен: ${String(error)}`); }
+      } else if (aiMode === 'api') {
+        if (!apiHasKey) setAiError(`Сохраните API-ключ для ${API_DEFAULTS[apiProvider].label} в настройках.`);
+        else {
+          try { setAiRecognition({ ...await invoke<AiRecognition>('ai_analyze_api', { mode:apiMode,provider:apiProvider, model:apiModel, endpoint:apiEndpoint, source:state.source, language:state.language }), origin: `${API_DEFAULTS[apiProvider].label} · AI` }); }
+          catch (error) { setAiError(`Облачный анализ недоступен: ${String(error)}`); }
         }
       }
     }
