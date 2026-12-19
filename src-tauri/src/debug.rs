@@ -269,6 +269,13 @@ fn snapshot(session: &mut Session) -> Result<Value, String> {
                 let mut remaining = 128;
                 if let Some(items) = scopes["body"]["scopes"].as_array() {
                     for scope in items {
+                        if scope["presentationHint"] == "registers"
+                            || scope["name"]
+                                .as_str()
+                                .is_some_and(|name| name.eq_ignore_ascii_case("registers"))
+                        {
+                            continue;
+                        }
                         if let Some(reference) = scope["variablesReference"].as_u64() {
                             variables.extend(read_variables(
                                 &session.adapter,
