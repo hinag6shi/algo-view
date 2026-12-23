@@ -12,7 +12,7 @@ optdepends=('clang: compile C++ programs' 'gdb: debug C++ and Rust programs' 'ru
 source=('algo-view.desktop')
 sha256sums=('0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549')
 
-options=('!debug')
+options=('!debug' '!lto')
 
 build() {
   cd "${startdir}/../.."
