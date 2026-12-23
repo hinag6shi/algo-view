@@ -292,7 +292,13 @@ impl ModelManager {
     }
     pub fn remove_partial(&self, id: String) -> Result<(), String> {
         let path = self.destination(&id)?.with_extension("gguf.part");
-        if self.active.lock().map_err(|_| "Ошибка загрузчика")?.as_ref().is_some_and(|d| d.id == id && !d.finished.load(Ordering::Relaxed)) {
+        if self
+            .active
+            .lock()
+            .map_err(|_| "Ошибка загрузчика")?
+            .as_ref()
+            .is_some_and(|d| d.id == id && !d.finished.load(Ordering::Relaxed))
+        {
             return Err("Сначала приостановите загрузку".into());
         }
         fs::remove_file(path).map_err(|e| e.to_string())
