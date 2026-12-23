@@ -1,13 +1,13 @@
 # Maintainer: algo-view contributors
 pkgname=algo-view
-pkgver=1.0.0
+pkgver=1.1.0
 pkgrel=1
 pkgdesc='Offline desktop application for visualizing real Python, C++ and Rust execution'
 arch=('x86_64')
 url='https://github.com/hinag6shi/algo-view'
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'python')
-makedepends=('cargo' 'nodejs' 'npm')
+makedepends=('cargo' 'nodejs' 'npm' 'cmake' 'clang')
 optdepends=('clang: compile C++ programs' 'gdb: debug C++ and Rust programs' 'rust: compile Rust programs')
 source=('algo-view.desktop')
 sha256sums=('0f6aeb2e0f2e3ac391a8770f297a162acc41f0867a4b6da92183359b9b8b0549')

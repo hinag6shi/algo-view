@@ -60,6 +60,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes \
             build-essential \
+            cmake \
+            libclang-dev \
             curl \
             file \
             libayatana-appindicator3-dev \
@@ -133,7 +135,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: algo-view-arch-x86_64
-          path: packaging/arch/algo-view-1.0.0-1-x86_64.pkg.tar.zst
+          path: packaging/arch/algo-view-*-x86_64.pkg.tar.zst
           if-no-files-found: error
           retention-days: 30
 
