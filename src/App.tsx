@@ -486,7 +486,10 @@ function App() {
     const saved=localStorage.getItem('algo-view.ai-mode');
     return saved==='off'||saved==='local'||saved==='api'?saved:(localStorage.getItem('algo-view.ai-model')?'local':'off');
   });
-  const [apiProvider, setApiProvider] = useState<ApiProvider>(() => (localStorage.getItem('algo-view.ai-api-provider') as ApiProvider) || 'openai');
+  const [apiProvider, setApiProvider] = useState<ApiProvider>(() => {
+    const saved = localStorage.getItem('algo-view.ai-api-provider');
+    return saved && Object.hasOwn(API_DEFAULTS, saved) ? saved as ApiProvider : 'openai';
+  });
   const [apiMode,setApiMode]=useState(()=>localStorage.getItem("algo-view.api-mode")??"balanced");
   const [apiModel, setApiModel] = useState(() => localStorage.getItem(`algo-view.ai-api-model.${apiProvider}`) ?? API_DEFAULTS[apiProvider].model);
   const [apiEndpoint, setApiEndpoint] = useState(() => localStorage.getItem('algo-view.ai-api-endpoint') ?? QWEN_ENDPOINT_DEFAULT);
