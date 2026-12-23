@@ -125,7 +125,7 @@ jobs:
             --workdir /repo \
             archlinux:base-devel \
             bash -euo pipefail -c '
-              pacman -Syu --noconfirm --needed nodejs npm rust git webkit2gtk-4.1 gtk3 libayatana-appindicator python
+              pacman -Syu --noconfirm --needed nodejs npm rust git cmake clang webkit2gtk-4.1 gtk3 libayatana-appindicator python
               useradd --create-home builder
               chown -R builder:builder /repo
               runuser -u builder -- bash -euo pipefail -c "cd /repo/packaging/arch && makepkg --cleanbuild --clean --noconfirm"
